@@ -8,9 +8,10 @@
 import json
 from datetime import datetime, timezone, timedelta
 from peewee import Model, CharField, DateTimeField, TextField, BooleanField
-from app.core.database import db
+from app.core.database import db, to_iso
 
 IST = timezone(timedelta(hours=5, minutes=30))
+
 
 
 class SafetyAlert(Model):
@@ -53,5 +54,6 @@ class SafetyAlert(Model):
             "message": self.message,
             "metadata": self.get_metadata(),
             "is_acknowledged": self.is_acknowledged,
-            "created_at": self.created_at.isoformat() if self.created_at else None,
+            "created_at": to_iso(self.created_at),
         }
+

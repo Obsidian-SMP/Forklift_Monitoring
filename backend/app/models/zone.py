@@ -8,7 +8,8 @@
 import json
 from datetime import datetime, timezone, timedelta
 from peewee import Model, CharField, DateTimeField, BooleanField, TextField
-from app.core.database import db
+from app.core.database import db, to_iso
+
 
 IST = timezone(timedelta(hours=5, minutes=30))
 
@@ -77,5 +78,6 @@ class WarehouseZone(Model):
             },
             "notify_on_entry": self.notify_on_entry,
             "is_active": self.is_active,
-            "updated_at": self.updated_at.isoformat() if self.updated_at else None,
+            "updated_at": to_iso(self.updated_at),
         }
+

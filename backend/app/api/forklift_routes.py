@@ -163,3 +163,29 @@ def get_forklift_history(forklift_id: str):
     except Exception as e:
         log_event("ERROR", f"Failed to fetch track history: {e}", "ForkliftAPI")
         return jsonify({"error": "Database query failed"}), 500
+
+
+@forklift_bp.route("/<forklift_id>/image", methods=["POST"])
+def upload_forklift_image_alias(forklift_id: str):
+    """
+    Backward-compatible image ingestion endpoint for legacy ESP32-CAM firmware.
+    Forwards frame directly to central in-memory camera relay.
+    """
+    from app.services.camera_stream import camera_relay
+
+    if "image" in request.files:
+        file = request.files["image"]
+        frame_bytes = file.read()
+    else:
+        frame_bytes = request.get_data()
+
+    if not frame_bytes:
+        return jsonify({"error": "Empty frame data"}), 400
+
+    camera_relay.update_frame(frame_bytes)
+    return jsonify({"status": "received", "forklift_id": forklift_id, "size_bytes": len(frame_bytes)}), 200
+
+
+legacy_forklift_bp = Blueprint("legacy_forklift", __name__, url_prefix="/api/forklift")
+legacy_forklift_bp.add_url_rule("/<forklift_id>/image", view_func=upload_forklift_image_alias, methods=["POST"])
+

@@ -7,7 +7,7 @@
 
 from datetime import datetime, timezone, timedelta
 from peewee import Model, CharField, FloatField, DateTimeField
-from app.core.database import db
+from app.core.database import db, to_iso
 
 IST = timezone(timedelta(hours=5, minutes=30))
 
@@ -33,5 +33,6 @@ class SensorReading(Model):
             "sensor_id": self.sensor_id,
             "temperature": round(self.temperature_celsius, 1),
             "humidity": round(self.humidity_percent, 1),
-            "timestamp": self.timestamp.isoformat() if self.timestamp else None,
+            "timestamp": to_iso(self.timestamp),
         }
+

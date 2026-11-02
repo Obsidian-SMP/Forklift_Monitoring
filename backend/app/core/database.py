@@ -23,6 +23,18 @@ db = SqliteDatabase(
 )
 
 
+def to_iso(dt_val):
+    """Safely converts a datetime or string representation into an ISO format string."""
+    if dt_val is None:
+        return None
+    if isinstance(dt_val, str):
+        return dt_val
+    if hasattr(dt_val, "isoformat"):
+        return dt_val.isoformat()
+    return str(dt_val)
+
+
+
 def init_db(database_path: str = None):
     """
     Initializes the SQLite database connection and creates required tables.

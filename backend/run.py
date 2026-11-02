@@ -10,9 +10,24 @@ import os
 import signal
 import sys
 from datetime import datetime, timezone, timedelta
+import numpy as np
 from flask import Flask, jsonify
+from flask.json.provider import DefaultJSONProvider
 from flask_cors import CORS
 from flask_socketio import SocketIO
+
+class CustomJSONProvider(DefaultJSONProvider):
+    """Seamlessly serializes NumPy scalars, booleans, and arrays into standard JSON."""
+    def default(self, obj):
+        if isinstance(obj, np.integer):
+            return int(obj)
+        if isinstance(obj, np.floating):
+            return float(obj)
+        if isinstance(obj, np.bool_):
+            return bool(obj)
+        if isinstance(obj, np.ndarray):
+            return obj.tolist()
+        return super().default(obj)
 
 from app.core.config import Config
 from app.core.database import init_db, db
@@ -173,6 +188,10 @@ def create_app():
     app = Flask(__name__)
     app.config.from_object(Config)
 
+    # Attach Custom JSON Provider to handle NumPy int64, float32, bool_ types
+    app.json_provider_class = CustomJSONProvider
+    app.json = CustomJSONProvider(app)
+
     # Enable Cross-Origin Resource Sharing
     CORS(app, resources={r"/*": {"origins": "*"}})
 
@@ -253,6 +272,14 @@ signal.signal(signal.SIGTERM, shutdown_gracefully)
 
 
 if __name__ == "__main__":
+    print(f"\n======================================================================")
+    print(f"  WAREHOUSE IOT CENTRAL EDGE SERVER")
+    print(f"  Backend running on: http://{Config.HOST}:{Config.PORT}")
+    print(f"  Web Dashboard:      http://localhost:3000")
+    print(f"  Terminal Output:    WARNING / ERROR only (zero stdout lag)")
+    print(f"  Observability:      Live stream to Web Dashboard & rotating disk log")
+    print(f"======================================================================\n")
+
     log_event(
         "INFO",
         f"Starting Warehouse IoT Central Server on http://{Config.HOST}:{Config.PORT}",
@@ -271,6 +298,8 @@ if __name__ == "__main__":
             port=Config.PORT,
             debug=Config.DEBUG,
             use_reloader=False,
+            log_output=False,
+            allow_unsafe_werkzeug=True,
         )
     except (KeyboardInterrupt, SystemExit):
         shutdown_gracefully(signal.SIGINT, None)

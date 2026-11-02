@@ -19,6 +19,10 @@ from app.models.forklift import VibrationReading
 
 telemetry_bp = Blueprint("telemetry", __name__, url_prefix="/api/telemetry")
 
+# Rate-limiting state for telemetry logging to avoid flooding memory buffers
+_last_gateway_log_time = {}
+_gateway_packet_count = {}
+
 
 @telemetry_bp.route("/gateway", methods=["POST"])
 def ingest_gateway_telemetry():
@@ -80,6 +84,55 @@ def ingest_gateway_telemetry():
         except (ValueError, TypeError) as e:
             log_event("WARNING", f"Malformed IMU data from gateway {gateway_id}: {e}", "TelemetryAPI")
 
+    # 3. Live WebSocket broadcast & throttled dashboard logging
+    socketio = telemetry_bp.socketio if hasattr(telemetry_bp, "socketio") else None
+    now = time.time()
+    last_log_t = _last_gateway_log_time.get(gateway_id, 0.0)
+    pkt_count = _gateway_packet_count.get(gateway_id, 0) + 1
+    _gateway_packet_count[gateway_id] = pkt_count
+
+    if socketio and ax is not None and ay is not None and az is not None:
+        try:
+            socketio.emit(
+                "gateway_telemetry",
+                {
+                    "gateway_id": gateway_id,
+                    "forklift_id": forklift_id,
+                    "rssi": rssi_float,
+                    "ax": float(ax),
+                    "ay": float(ay),
+                    "az": float(az),
+                    "magnitude": float(magnitude) if magnitude is not None else None,
+                    "battery": data.get("battery"),
+                    "packet_count": pkt_count,
+                },
+                namespace="/",
+            )
+        except Exception:
+            pass
+
+    if now - last_log_t >= 1.0 or pkt_count == 1:
+        _last_gateway_log_time[gateway_id] = now
+        imu_str = (
+            f" | IMU: [{float(ax):.2f}, {float(ay):.2f}, {float(az):.2f}]g (|a|={float(magnitude):.2f}g)"
+            if (ax is not None and magnitude is not None)
+            else ""
+        )
+        log_event(
+            "INFO",
+            f"Gateway '{gateway_id}' -> '{forklift_id}' | RSSI: {rssi_float:.1f} dBm{imu_str} (pkt #{pkt_count})",
+            "GatewayTelemetry",
+            data={
+                "gateway_id": gateway_id,
+                "forklift_id": forklift_id,
+                "rssi": rssi_float,
+                "ax": ax,
+                "ay": ay,
+                "az": az,
+                "magnitude": magnitude,
+            },
+        )
+
     return jsonify({"status": "recorded", "gateway_id": gateway_id}), 200
 
 
@@ -134,7 +187,15 @@ def ingest_dht_telemetry():
         socketio=socketio,
     )
 
-    # 3. Broadcast real-time environmental update to frontend
+    # 3. Log structured climate event for dashboard and observability
+    log_event(
+        "INFO",
+        f"DHT Climate '{sensor_id}' -> Temp: {temp_f:.1f}°C | Humidity: {hum_f:.1f}%",
+        "DHTSensor",
+        data={"sensor_id": sensor_id, "temperature": temp_f, "humidity": hum_f},
+    )
+
+    # 4. Broadcast real-time environmental update to frontend
     if socketio:
         socketio.emit("sensor_telemetry", reading_dict)
 

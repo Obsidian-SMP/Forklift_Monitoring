@@ -70,9 +70,9 @@ class Config:
     # Optional stream URL if pulling directly from ESP32-CAM (Pattern B)
     ESP32_STREAM_URL = os.getenv("ESP32_STREAM_URL", "http://192.168.1.100:80/")
     
-    # YOLO Model Configuration
+    # YOLO Model Configuration (Trained Warehouse Inventory Model: black_box, blue_box, bottle, ponds, red_box)
     YOLO_MODEL_PATH = os.getenv(
-        "YOLO_MODEL_PATH", str(BASE_DIR / "models" / "yolov8n.pt")
+        "YOLO_MODEL_PATH", str(BASE_DIR / "my_model.pt")
     )
     AI_CONFIDENCE_THRESHOLD = float(os.getenv("AI_CONFIDENCE_THRESHOLD", 0.60))
     AI_IOU_THRESHOLD = float(os.getenv("AI_IOU_THRESHOLD", 0.45))

@@ -63,6 +63,11 @@ class SocketService {
     return () => this.socket?.off('safety_alert', callback);
   }
 
+  public onGatewayTelemetry(callback: (data: any) => void) {
+    this.socket?.on('gateway_telemetry', callback);
+    return () => this.socket?.off('gateway_telemetry', callback);
+  }
+
   public onSensorTelemetry(callback: (data: EnvironmentalData) => void) {
     this.socket?.on('sensor_telemetry', callback);
     return () => this.socket?.off('sensor_telemetry', callback);
@@ -81,6 +86,11 @@ class SocketService {
   public onUnloadDetected(callback: (data: any) => void) {
     this.socket?.on('unload_detected', callback);
     return () => this.socket?.off('unload_detected', callback);
+  }
+
+  public onCameraDetections(callback: (data: any) => void) {
+    this.socket?.on('camera_detections', callback);
+    return () => this.socket?.off('camera_detections', callback);
   }
 
   public disconnect() {

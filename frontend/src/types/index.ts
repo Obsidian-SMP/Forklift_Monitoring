@@ -127,3 +127,29 @@ export interface LogEntry {
   message: string;
   data?: Record<string, any> | null;
 }
+
+export interface CameraDetectionItem {
+  class_name: string;
+  confidence: number;
+  bbox: [number, number, number, number];
+  center: [number, number];
+  is_in_fork_roi: boolean;
+}
+
+export interface CameraDetectionsPayload {
+  detections: CameraDetectionItem[];
+  count: number;
+  timestamp: number;
+  loaded_sku: string | null;
+  is_loaded: boolean;
+}
+
+export interface CameraStatusResponse {
+  online: boolean;
+  stream_url: string;
+  last_frame_seconds_ago: number | null;
+  model_name: string;
+  classes: string[];
+  latest_detections: CameraDetectionItem[];
+}
+

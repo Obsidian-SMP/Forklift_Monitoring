@@ -8,7 +8,8 @@
 import json
 from datetime import datetime, timezone, timedelta
 from peewee import Model, CharField, FloatField, BooleanField, DateTimeField, TextField
-from app.core.database import db
+from app.core.database import db, to_iso
+
 
 IST = timezone(timedelta(hours=5, minutes=30))
 
@@ -50,8 +51,9 @@ class GatewayNode(Model):
                 "path_loss_n": self.calibrated_path_loss_n,
             },
             "is_active": self.is_active,
-            "last_seen": self.last_seen.isoformat() if self.last_seen else None,
+            "last_seen": to_iso(self.last_seen),
         }
+
 
 
 class SystemSetting(Model):

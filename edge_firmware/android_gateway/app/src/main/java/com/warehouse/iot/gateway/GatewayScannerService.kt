@@ -115,15 +115,10 @@ class GatewayScannerService : Service() {
             .setReportDelay(0)
             .build()
 
-        val scanFilters = listOf(
-            ScanFilter.Builder()
-                .setDeviceName(settingsManager.beaconName)
-                .build()
-        )
-
+        // Scan without hardware filters to prevent Android chipsets from silently dropping beacons
         try {
-            bleScanner?.startScan(scanFilters, scanSettings, scanCallback)
-            Log.i(TAG, "BLE Scan active. Filtering for: '${settingsManager.beaconName}'")
+            bleScanner?.startScan(null, scanSettings, scanCallback)
+            Log.i(TAG, "BLE Scan active. Listening for target: '${settingsManager.beaconName}' or Company ID 0xFFFF")
             updateNotification("Active • Listening for ${settingsManager.beaconName}")
         } catch (e: SecurityException) {
             Log.e(TAG, "Missing Bluetooth Scan permissions: ${e.message}")
@@ -132,6 +127,18 @@ class GatewayScannerService : Service() {
     }
 
     private fun handleScanResult(result: ScanResult) {
+        val targetName = settingsManager.beaconName.trim()
+        val deviceName = result.device?.name ?: result.scanRecord?.deviceName
+        val manufacturerData = result.scanRecord?.getManufacturerSpecificData(TARGET_COMPANY_ID)
+
+        // Robust match: Target Local Name (case-insensitive) OR custom Company ID 0xFFFF
+        val isTarget = (deviceName != null && deviceName.equals(targetName, ignoreCase = true))
+                || (manufacturerData != null && manufacturerData.size >= 9)
+
+        if (!isTarget) {
+            return
+        }
+
         val rawRssi = result.rssi
         detectionCount++
 
@@ -150,8 +157,6 @@ class GatewayScannerService : Service() {
         var magnitude: Double? = null
         var battery: Int? = null
 
-        val scanRecord = result.scanRecord
-        val manufacturerData = scanRecord?.getManufacturerSpecificData(TARGET_COMPANY_ID)
         if (manufacturerData != null && manufacturerData.size >= 9) {
             try {
                 val buffer = ByteBuffer.wrap(manufacturerData).order(ByteOrder.LITTLE_ENDIAN)

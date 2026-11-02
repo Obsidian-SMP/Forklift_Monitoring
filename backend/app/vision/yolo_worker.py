@@ -99,21 +99,21 @@ class YoloVisionDetector:
                     class_name = self.classes[cls_id] if cls_id < len(self.classes) else f"class_{cls_id}"
 
                     # Calculate center point of detected bounding box
-                    center_x = (x1 + x2) // 2
-                    center_y = (y1 + y2) // 2
+                    center_x = int((x1 + x2) // 2)
+                    center_y = int((y1 + y2) // 2)
 
                     # Evaluate if detection is inside the active fork/load zone (ROI)
-                    is_in_roi = (
+                    is_in_roi = bool(
                         roi_px_xmin <= center_x <= roi_px_xmax
                         and roi_px_ymin <= center_y <= roi_px_ymax
                     )
 
                     detections.append(
                         {
-                            "class_name": class_name,
-                            "confidence": round(conf, 2),
+                            "class_name": str(class_name),
+                            "confidence": float(round(conf, 2)),
                             "bbox": [int(x1), int(y1), int(x2 - x1), int(y2 - y1)],
-                            "center": (center_x, center_y),
+                            "center": [int(center_x), int(center_y)],
                             "is_in_fork_roi": is_in_roi,
                         }
                     )

@@ -10,7 +10,7 @@ from flask import Flask
 from flask_socketio import SocketIO
 
 from app.api.telemetry_routes import telemetry_bp
-from app.api.forklift_routes import forklift_bp
+from app.api.forklift_routes import forklift_bp, legacy_forklift_bp
 from app.api.zone_routes import zone_bp
 from app.api.inventory_routes import inventory_bp
 from app.api.camera_routes import camera_bp
@@ -26,6 +26,7 @@ def register_blueprints(app: Flask, socketio: SocketIO = None) -> None:
     blueprints = [
         telemetry_bp,
         forklift_bp,
+        legacy_forklift_bp,
         zone_bp,
         inventory_bp,
         camera_bp,

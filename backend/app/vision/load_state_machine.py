@@ -347,8 +347,32 @@ class VisionBackgroundWorker:
                     if frame_bgr is not None:
                         # 1. Run YOLO detection with ROI masking
                         detections = vision_detector.detect(frame_bgr)
-                        
-                        # 2. Feed into M/N-K Sliding Window State Machine
+
+                        # 2. Render visual bounding boxes and ROI for the live annotated stream
+                        annotated_bgr = vision_detector.draw_annotations(frame_bgr, detections, show_roi=True)
+                        ok, buf = cv2.imencode(".jpg", annotated_bgr, [cv2.IMWRITE_JPEG_QUALITY, 80])
+                        if ok:
+                            camera_relay.update_annotated_frame(buf.tobytes(), detections)
+
+                        # 3. Broadcast real-time detection metrics to React frontend
+                        socketio = getattr(load_state_machine, "socketio_instance", None)
+                        if socketio is not None:
+                            try:
+                                socketio.emit(
+                                    "camera_detections",
+                                    {
+                                        "detections": detections,
+                                        "count": len(detections),
+                                        "timestamp": time.time(),
+                                        "loaded_sku": load_state_machine.current_loaded_sku,
+                                        "is_loaded": load_state_machine.is_loaded,
+                                    },
+                                    namespace="/",
+                                )
+                            except Exception:
+                                pass
+
+                        # 4. Feed into M/N-K Sliding Window State Machine
                         load_state_machine.process_frame_detections(frame_bgr, detections)
 
             except Exception as exc:

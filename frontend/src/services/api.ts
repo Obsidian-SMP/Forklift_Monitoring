@@ -13,6 +13,7 @@ import {
   SafetyAlert,
   LogEntry,
   GatewayNode,
+  CameraStatusResponse,
 } from '../types';
 
 const API_BASE = '/api';
@@ -148,4 +149,24 @@ export const api = {
     const data = await res.json();
     return data.gateways || [];
   },
+
+  // ---------------------------------------------------------------------------
+  // Camera & Vision Relay
+  // ---------------------------------------------------------------------------
+  async getCameraStatus(): Promise<CameraStatusResponse> {
+    const res = await fetch(`${API_BASE}/camera/status`);
+    if (!res.ok) throw new Error('Failed to fetch camera status');
+    return res.json();
+  },
+
+  async registerCamera(ip: string): Promise<{ status: string; stream_url: string }> {
+    const res = await fetch(`${API_BASE}/camera/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ip }),
+    });
+    if (!res.ok) throw new Error('Failed to register camera IP');
+    return res.json();
+  },
 };
+

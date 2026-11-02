@@ -7,7 +7,7 @@
 //          and full log file export without console.log spam.
 // ==============================================================================
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
   Terminal,
   Search,
@@ -21,14 +21,109 @@ import {
   AlertCircle,
   AlertTriangle,
   Info,
+  RotateCcw,
 } from 'lucide-react';
 import { LogEntry } from '../types';
 import { api } from '../services/api';
 import { socketService } from '../services/socket';
 
+interface SourceCategory {
+  id: string;
+  label: string;
+  shortLabel: string;
+  icon: string;
+  description: string;
+  matches: (mod: string) => boolean;
+}
+
+const SOURCE_CATEGORIES: SourceCategory[] = [
+  {
+    id: 'ALL',
+    label: 'All Streams',
+    shortLabel: 'All',
+    icon: '⚡',
+    description: 'All system and hardware log streams',
+    matches: () => true,
+  },
+  {
+    id: 'GATEWAY',
+    label: 'BLE Gateway (RSSI & IMU)',
+    shortLabel: '📡 Gateway / RSSI',
+    icon: '📡',
+    description: 'Android Phone BLE RSSI packets, Arduino Nano IMU readings, positioning',
+    matches: (mod) => {
+      const m = (mod || '').toLowerCase();
+      return (
+        m.includes('gateway') ||
+        m.includes('positioning') ||
+        m.includes('telemetryapi') ||
+        m.includes('impact')
+      );
+    },
+  },
+  {
+    id: 'CAMERA',
+    label: 'ESP32 Camera & Vision AI',
+    shortLabel: '📷 Camera / Vision',
+    icon: '📷',
+    description: 'ESP32-CAM MJPEG frames, YOLO detection, M/N-K load state machine',
+    matches: (mod) => {
+      const m = (mod || '').toLowerCase();
+      return (
+        m.includes('camera') ||
+        m.includes('yolo') ||
+        m.includes('vision') ||
+        m.includes('operations')
+      );
+    },
+  },
+  {
+    id: 'DHT',
+    label: 'DHT Climate Telemetry',
+    shortLabel: '🌡️ DHT Climate',
+    icon: '🌡️',
+    description: 'Raspberry Pi DHT11 ambient temperature and humidity metrics',
+    matches: (mod) => {
+      const m = (mod || '').toLowerCase();
+      return m.includes('dht') || m.includes('environmental');
+    },
+  },
+  {
+    id: 'SAFETY',
+    label: 'Safety & Geofences',
+    shortLabel: '🚨 Safety Alerts',
+    icon: '🚨',
+    description: 'Zone incursion alarms, threshold excursions, critical impacts',
+    matches: (mod) => {
+      const m = (mod || '').toLowerCase();
+      return m.includes('geofence') || m.includes('safety') || m.includes('impact');
+    },
+  },
+  {
+    id: 'SYSTEM',
+    label: 'System Core',
+    shortLabel: '⚙️ Core System',
+    icon: '⚙️',
+    description: 'Database WAL, WebSocket bus, bootstrapping, and server lifecycle',
+    matches: (mod) => {
+      const m = (mod || '').toLowerCase();
+      return (
+        m.includes('bootstrap') ||
+        m.includes('database') ||
+        m.includes('websocket') ||
+        m.includes('shutdown') ||
+        m.includes('logviewer') ||
+        m.includes('system')
+      );
+    },
+  },
+];
+
 export const LiveLogViewer: React.FC = () => {
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [levelFilter, setLevelFilter] = useState<string>('');
+  const [sourceFilter, setSourceFilter] = useState<string>('ALL');
+  const [specificModule, setSpecificModule] = useState<string>('');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [autoScroll, setAutoScroll] = useState<boolean>(true);
   const [isPaused, setIsPaused] = useState<boolean>(false);
@@ -91,22 +186,68 @@ export const LiveLogViewer: React.FC = () => {
     window.open('/api/logs/download', '_blank');
   };
 
-  // Filtering
-  const filteredLogs = logs.filter((entry) => {
-    if (levelFilter && entry.level !== levelFilter) {
-      return false;
-    }
-    if (searchQuery) {
-      const q = searchQuery.toLowerCase();
-      const msgMatch = entry.message.toLowerCase().includes(q);
-      const modMatch = entry.module.toLowerCase().includes(q);
-      if (!msgMatch && !modMatch) return false;
-    }
-    return true;
-  });
+  // Live count of logs per component category
+  const sourceCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    SOURCE_CATEGORIES.forEach((cat) => {
+      counts[cat.id] = logs.filter((l) => cat.matches(l.module || '')).length;
+    });
+    return counts;
+  }, [logs]);
+
+  // Distinct module tags present in current buffer
+  const distinctModules = useMemo(() => {
+    const set = new Set<string>();
+    logs.forEach((l) => {
+      if (l.module) set.add(l.module);
+    });
+    return Array.from(set).sort();
+  }, [logs]);
+
+  // Multi-dimensional filtering (Severity + Hardware Component + Module Tag + Search)
+  const filteredLogs = useMemo(() => {
+    return logs.filter((entry) => {
+      // 1. Severity filter
+      if (levelFilter && entry.level !== levelFilter) {
+        return false;
+      }
+
+      // 2. Specific module dropdown filter
+      if (specificModule && entry.module !== specificModule) {
+        return false;
+      }
+
+      // 3. Source category filter
+      const activeCat = SOURCE_CATEGORIES.find((c) => c.id === sourceFilter);
+      if (activeCat && !activeCat.matches(entry.module || '')) {
+        return false;
+      }
+
+      // 4. Free text search across message, module, and data
+      if (searchQuery) {
+        const q = searchQuery.toLowerCase();
+        const msgMatch = (entry.message || '').toLowerCase().includes(q);
+        const modMatch = (entry.module || '').toLowerCase().includes(q);
+        const dataMatch = entry.data ? JSON.stringify(entry.data).toLowerCase().includes(q) : false;
+        if (!msgMatch && !modMatch && !dataMatch) return false;
+      }
+
+      return true;
+    });
+  }, [logs, levelFilter, specificModule, sourceFilter, searchQuery]);
+
+  const isAnyFilterActive =
+    levelFilter !== '' || sourceFilter !== 'ALL' || specificModule !== '' || searchQuery !== '';
+
+  const handleResetFilters = () => {
+    setLevelFilter('');
+    setSourceFilter('ALL');
+    setSpecificModule('');
+    setSearchQuery('');
+  };
 
   return (
-    <div className="glass-panel rounded-2xl p-5 border border-gray-800 flex flex-col gap-4 shadow-2xl h-[700px]">
+    <div className="glass-panel rounded-2xl p-5 border border-gray-800 flex flex-col gap-4 shadow-2xl h-[720px]">
       {/* Terminal Header */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-gray-800">
         <div className="flex items-center gap-3">
@@ -122,6 +263,11 @@ export const LiveLogViewer: React.FC = () => {
             </h2>
             <p className="text-xs text-gray-400">
               Buffered memory stream: <span className="font-mono text-gray-300 font-semibold">{totalInBuffer}</span> entries in RAM
+              {filteredLogs.length !== logs.length && (
+                <span className="text-purple-300 ml-1.5 font-medium">
+                  • Showing {filteredLogs.length} matching
+                </span>
+              )}
             </p>
           </div>
         </div>
@@ -175,6 +321,77 @@ export const LiveLogViewer: React.FC = () => {
         </div>
       </div>
 
+      {/* Component / Telemetry Source Category Filter Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2 p-2 bg-gray-900/70 rounded-xl border border-gray-800">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-[11px] font-semibold text-gray-400 uppercase tracking-wider flex items-center gap-1 shrink-0 mr-1">
+            <Filter className="h-3 w-3 text-purple-400" />
+            Stream:
+          </span>
+          {SOURCE_CATEGORIES.map((cat) => {
+            const isSelected = sourceFilter === cat.id && !specificModule;
+            const count = sourceCounts[cat.id] || 0;
+            return (
+              <button
+                key={cat.id}
+                onClick={() => {
+                  setSourceFilter(cat.id);
+                  setSpecificModule('');
+                }}
+                title={cat.description}
+                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium border transition-all ${
+                  isSelected
+                    ? 'bg-purple-600/30 border-purple-500/70 text-white shadow-md shadow-purple-950/40'
+                    : 'bg-gray-800/60 border-gray-700/60 text-gray-400 hover:text-gray-200 hover:bg-gray-800'
+                }`}
+              >
+                <span>{cat.icon}</span>
+                <span>{cat.shortLabel}</span>
+                <span
+                  className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono font-semibold ${
+                    isSelected ? 'bg-purple-500/40 text-purple-200' : 'bg-gray-800 text-gray-400'
+                  }`}
+                >
+                  {count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Specific module tag dropdown & reset button */}
+        <div className="flex items-center gap-2 ml-auto">
+          {distinctModules.length > 0 && (
+            <select
+              value={specificModule}
+              onChange={(e) => {
+                setSpecificModule(e.target.value);
+                if (e.target.value) setSourceFilter('ALL');
+              }}
+              className="bg-gray-800 border border-gray-700 rounded-lg px-2.5 py-1 text-xs text-gray-300 focus:outline-none focus:border-purple-500 transition-colors"
+            >
+              <option value="">Specific Tag: All ({distinctModules.length})</option>
+              {distinctModules.map((m) => (
+                <option key={m} value={m}>
+                  [{m}]
+                </option>
+              ))}
+            </select>
+          )}
+
+          {isAnyFilterActive && (
+            <button
+              onClick={handleResetFilters}
+              className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] text-gray-400 hover:text-rose-300 bg-gray-800/80 hover:bg-rose-500/10 border border-gray-700 hover:border-rose-500/30 transition-colors"
+              title="Reset all filters"
+            >
+              <RotateCcw className="h-3 w-3" />
+              Reset
+            </button>
+          )}
+        </div>
+      </div>
+
       {/* Filter & Search Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         {/* Search */}
@@ -182,7 +399,7 @@ export const LiveLogViewer: React.FC = () => {
           <Search className="absolute left-3 top-2.5 h-4 w-4 text-gray-500" />
           <input
             type="text"
-            placeholder="Search log messages or module tags..."
+            placeholder="Search log messages, module tags, or payload JSON..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             className="w-full bg-gray-900 border border-gray-700 rounded-xl pl-9 pr-4 py-2 text-xs text-white placeholder-gray-500 focus:outline-none focus:border-blue-500 transition-colors"
@@ -191,6 +408,9 @@ export const LiveLogViewer: React.FC = () => {
 
         {/* Severity Level Filter Buttons */}
         <div className="flex items-center gap-1.5 bg-gray-900/80 p-1 rounded-xl border border-gray-800 text-xs">
+          <span className="text-[10px] font-semibold text-gray-400 uppercase tracking-wider px-1">
+            Severity:
+          </span>
           {[
             { label: 'ALL', value: '' },
             { label: 'DEBUG', value: 'DEBUG' },
@@ -218,7 +438,11 @@ export const LiveLogViewer: React.FC = () => {
         {filteredLogs.length > 0 ? (
           filteredLogs.map((log, index) => {
             const timeStr = log.timestamp
-              ? new Date(log.timestamp).toLocaleTimeString()
+              ? (log.timestamp.includes(':') && !log.timestamp.includes('T')
+                  ? log.timestamp
+                  : isNaN(Date.parse(log.timestamp))
+                  ? log.timestamp
+                  : new Date(log.timestamp).toLocaleTimeString())
               : '--:--:--';
 
             return (

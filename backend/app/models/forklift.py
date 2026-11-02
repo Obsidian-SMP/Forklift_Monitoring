@@ -15,7 +15,8 @@ from peewee import (
     DateTimeField,
     ForeignKeyField,
 )
-from app.core.database import db
+from app.core.database import db, to_iso
+
 
 IST = timezone(timedelta(hours=5, minutes=30))
 
@@ -69,7 +70,7 @@ class Forklift(Model):
             "is_carrying": self.is_carrying,
             "carrying_item_id": self.carrying_item_id,
             "battery_level": self.battery_level,
-            "last_seen": self.last_seen.isoformat() if self.last_seen else None,
+            "last_seen": to_iso(self.last_seen),
         }
 
 
@@ -96,7 +97,7 @@ class ForkliftTrack(Model):
             "y": round(self.y, 2),
             "speed": round(self.speed_mps, 2),
             "confidence": round(self.confidence, 1),
-            "timestamp": self.timestamp.isoformat() if self.timestamp else None,
+            "timestamp": to_iso(self.timestamp),
         }
 
 
@@ -127,5 +128,6 @@ class VibrationReading(Model):
             },
             "magnitude_g": round(self.magnitude_g, 3),
             "is_impact_anomaly": self.is_impact_anomaly,
-            "timestamp": self.timestamp.isoformat() if self.timestamp else None,
+            "timestamp": to_iso(self.timestamp),
         }
+

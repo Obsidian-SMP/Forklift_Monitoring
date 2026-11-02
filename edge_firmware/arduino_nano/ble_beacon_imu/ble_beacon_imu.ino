@@ -125,12 +125,27 @@ void loop() {
         BLE.setManufacturerData((const uint8_t*)&payload, sizeof(payload));
         BLE.advertise();
 
-        #if 0 // Debug output (enable if testing over USB serial)
-        Serial.print("Ax: "); Serial.print(x);
-        Serial.print(" Ay: "); Serial.print(y);
-        Serial.print(" Az: "); Serial.print(z);
-        Serial.print(" |a|: "); Serial.println(mag);
-        #endif
+        // 4. Periodic Serial Monitor status heartbeat (every 1 second = 10 packets)
+        static unsigned long packetCount = 0;
+        static unsigned long lastSerialTime = 0;
+        packetCount++;
+
+        if (currentMillis - lastSerialTime >= 1000) {
+            lastSerialTime = currentMillis;
+            Serial.print("[BLE TX #");
+            Serial.print(packetCount);
+            Serial.print("] Beacon: ");
+            Serial.print(BEACON_LOCAL_NAME);
+            Serial.print(" | Ax: ");
+            Serial.print(x, 2);
+            Serial.print("g, Ay: ");
+            Serial.print(y, 2);
+            Serial.print("g, Az: ");
+            Serial.print(z, 2);
+            Serial.print("g | Mag: ");
+            Serial.print(mag, 2);
+            Serial.println("g");
+        }
     }
 }
 

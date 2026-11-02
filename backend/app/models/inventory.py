@@ -15,7 +15,8 @@ from peewee import (
     TextField,
     ForeignKeyField,
 )
-from app.core.database import db
+from app.core.database import db, to_iso
+
 
 IST = timezone(timedelta(hours=5, minutes=30))
 
@@ -65,10 +66,11 @@ class InventoryItem(Model):
             },
             "status": self.status,
             "image_url": self.image_url,
-            "placed_at": self.placed_at.isoformat() if self.placed_at else None,
-            "dispatched_at": self.dispatched_at.isoformat() if self.dispatched_at else None,
-            "last_updated": self.last_updated.isoformat() if self.last_updated else None,
+            "placed_at": to_iso(self.placed_at),
+            "dispatched_at": to_iso(self.dispatched_at),
+            "last_updated": to_iso(self.last_updated),
         }
+
 
 
 class InventoryTransaction(Model):
@@ -111,7 +113,7 @@ class InventoryTransaction(Model):
             "to_coords": {"x": self.to_x, "y": self.to_y} if self.to_x is not None else None,
             "image_url": self.image_url,
             "notes": self.notes,
-            "timestamp": self.timestamp.isoformat() if self.timestamp else None,
+            "timestamp": to_iso(self.timestamp),
         }
 
 
@@ -152,5 +154,6 @@ class DetectedPallet(Model):
             "confidence": round(self.confidence_score, 2),
             "photo_url": self.photo_url,
             "status": self.status,
-            "detected_at": self.detected_at.isoformat() if self.detected_at else None,
+            "detected_at": to_iso(self.detected_at),
         }
+

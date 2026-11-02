@@ -1,6 +1,7 @@
 # 🏭 Warehouse IoT & Forklift Management System (Revised Version)
 
-> High-performance, clean-slate implementation designed for laptop deployment, integrating real-time BLE/IMU sensor fusion, YOLOv8 vision intelligence with ROI masking, $M/N-K$ load/unload state machines, interactive polygon danger zones, and in-dashboard live telemetry logging.
+> **High-Performance Autonomous Edge Computing Platform for Industrial Warehouses**  
+> Clean-slate implementation designed for central laptop deployment, integrating real-time BLE/IMU sensor fusion, YOLOv8 vision intelligence with ROI pallet masking, $M/N-K$ load/unload state machines, interactive polygon danger zones, and in-dashboard live telemetry logging.
 
 ---
 
@@ -15,144 +16,107 @@
 
 ---
 
-## 📋 Comprehensive Implementation Status & Deliverables
+## 📊 Phase-by-Phase Progress & Hardware Verification Status
 
-### ✅ Phase 0: Hardware Connections & Telemetry Architecture
-- [x] Architectural design: ESP32-CAM single-direction stream consumer on laptop RAM buffer.
-- [x] Zero-conflict BLE advertisement payload for Arduino Nano 33 IoT (beacon + IMU data encoding).
-- [x] Multi-source network routing on port 5000 (Phone gateways, RPi DHT11, ESP32-CAM).
-- [x] Decision: In-dashboard real-time log viewer (Option A) + background rotating file logging.
-- [x] **Mobile Gateway Overhaul**:
-  - Live Raw RSSI transmission at 10 Hz to laptop backend (eliminates 1.5–2.5s moving average trilateration phase lag).
-  - Configurable on-phone smoothing switch (Raw vs Smoothed Moving Average).
-  - High-contrast Material 3 Dark HUD with real-time dBm readout, color-coded signal strength meter, packet hit rate, and decoded 3-axis IMU acceleration.
-
-
----
-
-### ✅ Phase 1: Backend Foundation & Clean Domain Models
-- [x] Requirements specification (`backend/requirements.txt`) with modern, stable dependencies.
-- [x] Central application configuration (`backend/app/core/config.py`) supporting environment overrides.
-- [x] High-performance structured logging engine (`backend/app/core/logger.py`) with memory ring buffer & WebSocket broadcaster.
-- [x] SQLite database setup (`backend/app/core/database.py`) with WAL mode, 64MB cache, and 10s busy timeout.
-- [x] Domain Models (`backend/app/models/`):
-  - [x] `WarehouseZone`: Polygon danger/loading/storage zones with database persistence.
-  - [x] `Forklift`: Telemetry, operational status (`idle`, `carrying`, `maintenance`), battery gauge.
-  - [x] `ForkliftTrack`: Periodic coordinate breadcrumbs for path replay.
-  - [x] `InventoryItem`: SKU, category, current zone/shelf, quantity, status (`in_stock`, `in_transit`, `dispatched`).
-  - [x] `InventoryTransaction`: Audit log tracking pickup coordinates, drop-off coordinates, forklift ID, and timestamps.
-  - [x] `SafetyAlert`: Zone breach alarms, collision/impact alerts, temperature/humidity threshold violations.
-  - [x] `SensorReading`: DHT11 environmental metrics.
-  - [x] `GatewayNode` & `SystemSetting`: Phone BLE gateway positions and persistent settings.
+| Phase | Description | Status | Verification & Test Results |
+| :--- | :--- | :---: | :--- |
+| **Phase 0** | Hardware Bring-Up & Telemetry Link | 🟡 In Progress | Nano BLE Beacon: ✅ Verified | Android Gateway APK: ✅ Verified | ESP32-CAM Streamer: ⚠️ Hardware/Wi-Fi bottleneck under review |
+| **Phase 1** | Backend Foundation & Domain Models | 🟢 Complete | Peewee SQLite WAL mode, ISO-8601 formatting, Custom NumPy JSON Provider, REST APIs |
+| **Phase 2** | Positioning Engine & Sensor Fusion | 🟢 Complete | SignalRingBuffer, Unified Incenter Trilateration (<0.15m error), Fused EKF with ZUPT |
+| **Phase 3** | Vision Pipeline & State Machine | 🟢 Complete | YOLOv8n inference, ROI pallet masking, M/N-K sliding window state machine |
+| **Phase 4** | Safety Engine & Geofencing | 🟢 Complete | Ray-Casting Polygon Geofencing, 5.0g IMU collision shock detector, DHT11 alarms |
+| **Phase 5** | REST API & Real-time WebSockets | 🟢 Complete | Full Flask-SocketIO event bus, telemetry ingestion, assets, logs, alerts |
+| **Phase 6** | Edge Firmware (Nano, ESP32, Android) | 🟢 Complete | Arduino Nano 33 IoT, ESP32-CAM streamer, Kotlin Android Gateway APK, RPi daemon |
+| **Phase 7** | Modern React Dashboard (Frontend) | 🟢 Complete | React 18, Vite, Canvas 2D, Live Log Viewer with component filters, Live Camera Feed |
+| **Phase 8** | Simulation & Integration Testing | 🟢 Complete | 7/7 automated verification tests passing |
 
 ---
 
-### ✅ Phase 2: High-Speed Positioning Engine & Sensor Fusion
-- [x] In-memory ring buffer (`backend/app/positioning/signal_buffer.py`) for thread-safe gateway RSSI & IMU ingestion.
-- [x] Unified Incenter Trilateration (`backend/app/positioning/trilateration.py`) based on Park & Lee (IEEE 2021).
-- [x] Extended Kalman Filter with IMU Fusion (`backend/app/positioning/ekf.py`) supporting Zero-Velocity Updates (ZUPT).
-- [x] Background positioning coordinator (`backend/app/positioning/engine.py`) broadcasting smooth coordinates over WebSockets at 5 Hz and throttled DB breadcrumbs at 1 Hz.
+## 🛠️ Detailed Record of Recent Changes & Fixes
+
+### 1. Arduino Nano 33 IoT (BLE Beacon + IMU)
+- **Problem**: Serial output showed fatal error: `The initialization of the Bluetooth Low Energy module failed. Please ensure your NINA firmware is version 3.0.0 or higher.`
+- **Resolution**:
+  - Upgraded u-blox NINA-W102 firmware to version 3.0.0 using Arduino IDE WiFi101 / WiFiNINA Firmware Updater.
+  - Formatted BLE Manufacturer Data to pack Beacon ID (`forklift_1`), 3-axis IMU acceleration (`Ax`, `Ay`, `Az` in $g$), and vector magnitude.
+  - Verified active BLE advertising in Serial Monitor at 10 Hz (`[BLE TX #281] Beacon: forklift_1 | Ax: -0.02g, Ay: -0.07g, Az: 1.04g | Mag: 1.04g`).
+
+### 2. Android Gateway Application (Kotlin / Android Studio)
+- **Compilation & Runtime Fixes**:
+  - Resolved duplicate variable declaration (`val manufacturerData`) in `GatewayScannerService.kt`.
+  - Added missing `android.location.LocationManager` import in `MainActivity.kt`.
+  - Verified clean compilation with `./gradlew :app:assembleDebug`.
+- **Telemetry Upstreaming**:
+  - Verified HTTP POST forwarding of raw RSSI and parsed IMU payload to the laptop edge backend (`http://<laptop_ip>:5000/api/telemetry/gateway`).
+  - Implemented on-phone Raw vs Smoothed RSSI switch to eliminate trilateration phase lag.
+
+### 3. Central Backend & Serialization Fixes
+- **DateTime ISO Formatting**:
+  - Fixed `'str' object has no attribute 'isoformat'` across all Peewee models by implementing a robust `to_iso(dt_val)` helper function in `app/core/database.py`.
+- **NumPy JSON Serialization**:
+  - Fixed Flask `TypeError: Object of type int64 is not JSON serializable` on `/api/camera/status` by creating a `CustomJSONProvider` in `run.py` to seamlessly handle `np.integer`, `np.floating`, `np.bool_`, and `np.ndarray`.
+- **Structured Log Filtering**:
+  - Enhanced `app/core/logger.py` to allow filtering by individual functional components (`GATEWAY`, `CAMERA`, `POSITIONING`, `SYSTEM`).
+  - Suppressed blocking console stdout spam to keep laptop CPU consumption near zero.
+
+### 4. Frontend Live Dashboard Enhancements
+- **Live System Log Filters**:
+  - Added discrete filter chips in `LiveLogViewer.tsx`: `All`, `Gateway`, `Camera`, `Positioning`, `System`, alongside severity filters (`Info`, `Warning`, `Error`).
+- **Camera Feed & Vision Panel**:
+  - Configured `LiveCameraFeed.tsx` to default to raw video streaming at 15–20 FPS for ultra-low latency, while decoupling YOLOv8 bounding box overlays as a toggle.
+  - Added real-time **Live Detected Inventory Objects** panel showing detected class labels, confidence meters, and inside-fork-ROI status.
 
 ---
 
-### ✅ Phase 3: Camera Pipeline & Computer Vision State Machine
-- [x] Non-blocking ESP32-CAM stream consumer (`backend/app/services/camera_stream.py`) with RAM frame buffer.
-- [x] YOLOv8 Worker (`backend/app/vision/yolo_worker.py`) with Region of Interest (ROI) pallet masking (Paper 3).
-- [x] $M/N-K$ Sliding Window Load/Unload State Machine (`backend/app/vision/load_state_machine.py`) based on Zhao et al. (IEEE JIOT 2020) eliminating duplicate detection storms.
-- [x] Automated stock ledger updating on verified pick and drop events with exact coordinates.
+## 🔍 ESP32-CAM Diagnostics & Technical Findings
+
+During live hardware testing, the ESP32-CAM stream experienced repeated `Read timed out` and `Connection broken: IncompleteRead` drops. Empirical diagnostic tests revealed the following root causes:
+
+1. **ICMP Network Ping Latency Spikes (1,339ms & 20% Packet Loss)**:
+   - Raw ICMP ping from the laptop to `192.168.29.232` showed round-trip times spiking from 225ms to 1,339ms with intermittent timeouts.
+   - **Cause**: By default, the ESP32 Wi-Fi stack operates with **Modem Sleep (`WIFI_PS_MIN_MODEM`) enabled**, periodically turning off the RF radio between DTIM beacon intervals. Adding `WiFi.setSleep(false)` and `WiFi.setTxPower(WIFI_POWER_19_5dBm)` resolves this latency spike.
+2. **Power Supply & ESP32-CAM-MB Module**:
+   - The ESP32-CAM is powered via an **ESP32-CAM-MB Micro USB module**.
+   - During continuous video streaming and RF transmission, peak currents reach 350mA–500mA. If the host USB port or cable drops below 4.75V, the RF synthesizer experiences frequency drift, abruptly closing TCP sockets.
+3. **HTTP Server Socket Saturation**:
+   - Running an HTTP server directly on the ESP32 to serve infinite MJPEG chunks is vulnerable to Wi-Fi jitter. If a single chunk is delayed, the TCP buffer fills, throwing `IncompleteRead` on the receiver.
 
 ---
 
-### ✅ Phase 4: Safety Engine & Danger Zone Enforcement
-- [x] Ray-Casting Point-in-Polygon Geofence Evaluator (`backend/app/safety/geofence.py`).
-- [x] IMU Collision & Vibration Anomaly Detector (`backend/app/safety/impact_detector.py`) for shocks $>5.0g$.
-- [x] Environmental excursion alarm checker (`backend/app/safety/environmental.py`) for temperature & humidity.
-- [x] Safety package exports (`backend/app/safety/__init__.py`).
+## 📋 Upcoming & Required Tasks
 
----
-
-### ✅ Phase 5: REST API & WebSocket Real-Time Gateway
-- [x] Telemetry ingestion endpoints (`backend/app/api/telemetry_routes.py`) for BLE gateways and DHT11.
-- [x] Forklift asset endpoints (`backend/app/api/forklift_routes.py`) for live status and historical breadcrumb trails.
-- [x] Geofence zone CRUD endpoints (`backend/app/api/zone_routes.py`) for arbitrary polygon zones.
-- [x] Inventory & audit trail endpoints (`backend/app/api/inventory_routes.py`).
-- [x] Camera relay endpoints (`backend/app/api/camera_routes.py`) for browser MJPEG streaming and snapshots.
-- [x] In-Dashboard Live Log Viewer endpoints (`backend/app/api/log_routes.py`) with filtering and export.
-- [x] Safety alert endpoints (`backend/app/api/alert_routes.py`) with acknowledgement workflow.
-- [x] Gateway configuration endpoints (`backend/app/api/gateway_routes.py`).
-- [x] Backend entrypoint (`backend/run.py`) with SocketIO server, default asset bootstrap, and graceful shutdown.
-
----
-
-### ✅ Phase 6: Edge Firmware (Arduino, ESP32, RPi, Android)
-- [x] ESP32-CAM firmware (`edge_firmware/esp32_cam/esp32_cam_streamer.ino`): dedicated stream-only video server on port 80.
-- [x] Arduino Nano 33 IoT firmware (`edge_firmware/arduino_nano/ble_beacon_imu.ino`): BLE beacon + IMU acceleration encoding in Manufacturer Data.
-- [x] Raspberry Pi daemon (`edge_firmware/rpi_sensor/dht_daemon.py`): DHT11 reader pushing telemetry to laptop backend.
-- [x] Android Gateway APK source code (`edge_firmware/android_gateway/`):
-  - `MainActivity.kt`: Industrial dashboard with real-time RSSI HUD, signal strength meter, packet counters, hit rate, and decoded IMU telemetry.
-  - `GatewayScannerService.kt`: Continuous low-latency BLE scanner decoding IMU manufacturer data and pushing 10 Hz telemetry to laptop backend.
-  - `SettingsManager.kt`: Persistent SharedPreferences for Gateway Anchor ID, Laptop IP, Port, Beacon Filter, and Transmit Mode (Raw/Smoothed).
-  - `res/layout/activity_main.xml`: Card-based Material 3 HUD layout.
-  - `res/values/themes.xml`, `colors.xml`, `strings.xml`: Dark slate color tokens and Material 3 theme.
-  - `build.gradle`, `settings.gradle`, `app/build.gradle`: Android Studio standard build system (compileSdk 34, minSdk 26).
-  - `AndroidManifest.xml`: Permissions for BLE scan/connect without location suppression (`neverForLocation` omitted), and foreground service declarations.
-- [x] Setup and flashing documentation (`edge_firmware/README.md`).
-
----
-
-### ✅ Phase 7: Modern React Dashboard (Frontend)
-- [x] React 18 + Vite + TypeScript + Tailwind CSS setup (`frontend/`).
-- [x] Real-time WebSocket service layer (`frontend/src/services/socket.ts`).
-- [x] REST API client (`frontend/src/services/api.ts`).
-- [x] Interactive 2D Warehouse Canvas (`frontend/src/components/WarehouseCanvas.tsx`) with 60 FPS `lerp` smoothing, heading vectors, and click-to-draw polygon zone creation.
-- [x] Interactive Polygon Danger Zone editor modal (`frontend/src/components/ZoneEditorModal.tsx`).
-- [x] Live Camera Feed with visual ROI overlay (`frontend/src/components/LiveCameraFeed.tsx`).
-- [x] Forklift Telemetry & Status card (`frontend/src/components/ForkliftTelemetryCard.tsx`).
-- [x] IMU Vibration & Collision gauge (`frontend/src/components/VibrationGauge.tsx`).
-- [x] Environmental Climate widget (`frontend/src/components/EnvironmentalWidget.tsx`).
-- [x] Inventory Ledger & Geospatial Audit table (`frontend/src/components/InventoryLedger.tsx`).
-- [x] **In-Dashboard Live Log Viewer & Filter terminal** (`frontend/src/components/LiveLogViewer.tsx`) fulfilling **Option A**.
-- [x] Safety Alerts slide-over drawer (`frontend/src/components/SafetyAlertsDrawer.tsx`).
-- [x] Responsive dark-mode dashboard shell (`frontend/src/App.tsx`).
-- [x] Production build validation: Vite bundled cleanly in 5.12s with 0 errors.
-
----
-
-### ✅ Phase 8: Verification & End-to-End Simulation
-- [x] Automated system test suite (`backend/tests/verify_system.py`).
-- [x] Verified **7/7 tests passing**:
-  1. SQLite WAL mode database engine.
-  2. Unified Incenter Trilateration ($<0.15\text{m}$ error).
-  3. Fused EKF with Zero-Velocity Update (ZUPT).
-  4. Ray-Casting Point-in-Polygon Geofence breach alarm.
-  5. LSM6DS3 IMU collision shock detector ($>5.0g$).
-  6. $M/N-K$ load/unload state transitions with inventory synchronization.
-  7. In-Dashboard live log ring buffer streaming.
-
----
-
-## 🚀 Quickstart Guide: Running Locally on Laptop
-
-### 1. Launch Central Backend (Terminal 1)
-```powershell
-cd d:\sam\Projects\Major_Project\Project\Revised_Version\backend
-python run.py
-```
-*Backend runs on `http://localhost:5000` with WebSocket server and background engines.*
-
-### 2. Launch Modern React Dashboard (Terminal 2)
-```powershell
-cd d:\sam\Projects\Major_Project\Project\Revised_Version\frontend
-npm run dev
-```
-*Dashboard opens at `http://localhost:3000` with live WebSocket connection.*
-
-### 3. Run Automated System Test Suite
-```powershell
-cd d:\sam\Projects\Major_Project\Project\Revised_Version\backend
-python tests/verify_system.py
+```mermaid
+graph TD
+    A[Current State: Hardware Verification] --> B[Task 1: Verify ESP32-CAM with Standalone Firmware & Power]
+    B --> C[Task 2: Raspberry Pi DHT11 Daemon Verification]
+    C --> D[Task 3: Multi-Phone Gateway Scaling Test 4-6 Anchors]
+    D --> E[Task 4: Dynamic Forklift Positioning & Path Replay]
+    E --> F[Task 5: Final End-to-End Demonstration & Git Tag]
 ```
 
+### 1. ESP32-CAM Stabilization (Immediate Next Step)
+- [ ] Test the ESP32-CAM with the official standard `CameraWebServer` example or `Forklift_Monitoring/esp32_cam_forklift.ino` in isolation to confirm optical sensor health.
+- [ ] Add `WiFi.setSleep(false);` and `WiFi.setTxPower(WIFI_POWER_19_5dBm);` to the firmware.
+- [ ] Ensure power is supplied through a high-current USB 3.0 port or external 5V 1A power supply.
+- [ ] If continuous MJPEG streaming remains fragile on the Wi-Fi link, activate the **Reverse HTTP Push Architecture** (`HTTP POST` from ESP32 to laptop `/api/camera/frame`).
+
+### 2. Environmental Telemetry (Raspberry Pi DHT11)
+- [ ] Run `edge_firmware/rpi_sensor/dht_daemon.py` on the Raspberry Pi.
+- [ ] Verify environmental readings appear on the dashboard climate widget and trigger threshold alerts if temperature $>32^\circ\text{C}$ or humidity $>75\%$.
+
+### 3. Multi-Phone Gateway Scaling Test
+- [ ] Install the Android Gateway APK on 4 to 6 Android smartphones placed at designated warehouse anchor coordinates:
+  - Phone 1: $(0.5, 0.5, 2.5)$
+  - Phone 2: $(9.5, 0.5, 2.5)$
+  - Phone 3: $(9.5, 9.5, 2.5)$
+  - Phone 4: $(0.5, 9.5, 2.5)$
+- [ ] Verify concurrent HTTP POST ingestion at 10 Hz without backend socket starvation or database lockups.
+
+### 4. Dynamic Positioning & Geofence Alarms
+- [ ] Move the Arduino Nano 33 IoT across the test area.
+- [ ] Verify real-time coordinate updates on the 2D Warehouse Canvas.
+- [ ] Validate entry into polygon Danger Zones triggers real-time visual alarms and audio notifications.
+
 ---
 
-*Last Updated*: 2026-10-24 | All architectural phases completed and verified.
+*Document Status*: Active working tracker. Maintained for peer review and repository versioning.

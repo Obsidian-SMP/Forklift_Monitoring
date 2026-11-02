@@ -45,6 +45,14 @@ export const App: React.FC = () => {
   const [gateways, setGateways] = useState<GatewayNode[]>([]);
   const [alerts, setAlerts] = useState<SafetyAlert[]>([]);
   const [envData, setEnvData] = useState<EnvironmentalData | null>(null);
+  const [liveImu, setLiveImu] = useState<{
+    ax: number;
+    ay: number;
+    az: number;
+    magnitude: number;
+    rssi?: number;
+    gateway_id?: string;
+  } | null>(null);
 
   // Modals & Drawers
   const [isAlertsOpen, setIsAlertsOpen] = useState(false);
@@ -105,12 +113,27 @@ export const App: React.FC = () => {
       setForkliftPos((prev) => (prev ? { ...prev, status: 'idle', loaded_sku: null } : null));
     });
 
+    // 5. Real-Time Hardware Telemetry Stream (Arduino Nano LSM6DS3 IMU + Phone RSSI)
+    const unsubGw = socketService.onGatewayTelemetry((data) => {
+      if (data?.ax !== undefined && data?.ay !== undefined && data?.az !== undefined) {
+        setLiveImu({
+          ax: data.ax,
+          ay: data.ay,
+          az: data.az,
+          magnitude: data.magnitude ?? Math.hypot(data.ax, data.ay, data.az),
+          rssi: data.rssi,
+          gateway_id: data.gateway_id,
+        });
+      }
+    });
+
     return () => {
       unsubPos();
       unsubAlert();
       unsubEnv();
       unsubLoad();
       unsubUnload();
+      unsubGw();
       socketService.disconnect();
     };
   }, []);
@@ -169,10 +192,10 @@ export const App: React.FC = () => {
                 }
               />
               <VibrationGauge
-                ax={0.04}
-                ay={0.02}
-                az={0.99}
-                magnitude={0.99}
+                ax={liveImu?.ax ?? 0.04}
+                ay={liveImu?.ay ?? 0.02}
+                az={liveImu?.az ?? 0.99}
+                magnitude={liveImu?.magnitude ?? 0.99}
                 threshold={5.0}
               />
               <EnvironmentalWidget data={envData} />

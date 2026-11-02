@@ -14,6 +14,7 @@ import android.bluetooth.BluetoothManager
 import android.content.*
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
+import android.location.LocationManager
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
@@ -162,7 +163,7 @@ class MainActivity : AppCompatActivity() {
         switchTransmitMode.setOnCheckedChangeListener { _, isChecked ->
             if (isChecked) {
                 settingsManager.transmitMode = "SMOOTHED"
-                tvTransmitModeDescription.text = "Smoothed Moving Average (Window of 5)"
+                tvTransmitModeDescription.text = "Smoothed Moving Average (Window of 10)"
             } else {
                 settingsManager.transmitMode = "RAW"
                 tvTransmitModeDescription.text = "Live Raw RSSI (Lag-Free EKF)"
@@ -186,7 +187,7 @@ class MainActivity : AppCompatActivity() {
 
         val isSmoothed = settingsManager.transmitMode == "SMOOTHED"
         switchTransmitMode.isChecked = isSmoothed
-        tvTransmitModeDescription.text = if (isSmoothed) "Smoothed Moving Average (Window of 5)" else "Live Raw RSSI (Lag-Free EKF)"
+        tvTransmitModeDescription.text = if (isSmoothed) "Smoothed Moving Average (Window of 10)" else "Live Raw RSSI (Lag-Free EKF)"
 
         tvHeaderSubtitle.text = "Anchor: ${settingsManager.gatewayId} • Target: ${settingsManager.beaconName}"
     }
@@ -207,8 +208,16 @@ class MainActivity : AppCompatActivity() {
 
         val ip = etLaptopIp.text.toString().trim()
         if (ip.isEmpty()) {
-            Toast.makeText(this, "Please specify the Laptop IP address.", Toast.LENGTH_SHORT).show()
-            return
+            etLaptopIp.setText("192.168.1.50")
+            settingsManager.serverIp = "192.168.1.50"
+        }
+
+        // Check if Location Services (GPS) is enabled on older Android versions
+        val locationManager = getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        val isLocationOn = locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER) ||
+                          locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+        if (!isLocationOn && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            Toast.makeText(this, "Notice: Please turn ON Location/GPS to detect BLE beacons.", Toast.LENGTH_LONG).show()
         }
 
         saveCurrentSettings()

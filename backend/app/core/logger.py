@@ -100,12 +100,17 @@ def setup_logger(name: str = "WarehouseIoT") -> logging.Logger:
     memory_handler.setLevel(logging.INFO)
     logger.addHandler(memory_handler)
 
-    # 3. Clean, Minimal Console Handler (only for warnings & errors to keep terminal quiet)
+    # 3. Clean, Minimal Console Handler (only for WARNING and ERROR to prevent blocking terminal stdout lag)
     console_handler = logging.StreamHandler()
     console_handler.setLevel(logging.WARNING)
-    console_formatter = logging.Formatter("[%(levelname)s] %(name)s: %(message)s")
+    console_formatter = logging.Formatter("[%(asctime)s] [%(levelname)s] %(message)s", datefmt="%H:%M:%S")
     console_handler.setFormatter(console_formatter)
     logger.addHandler(console_handler)
+
+    # Suppress verbose HTTP request access spam on console
+    logging.getLogger("werkzeug").setLevel(logging.WARNING)
+    logging.getLogger("engineio").setLevel(logging.WARNING)
+    logging.getLogger("socketio").setLevel(logging.WARNING)
 
     return logger
 

@@ -39,7 +39,7 @@ class SettingsManager(context: Context) {
         set(value) = prefs.edit().putString("transmit_mode", value).apply()
 
     var smoothWindowSize: Int
-        get() = prefs.getInt("smooth_window_size", 5)
+        get() = prefs.getInt("smooth_window_size", 10)
         set(value) = prefs.edit().putInt("smooth_window_size", value).apply()
 
     var isScanning: Boolean
