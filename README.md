@@ -267,3 +267,4 @@ Detailed setup guides for each microcontroller are provided in [edge_firmware/RE
 
 Developed for academic and industrial research in warehouse automation and edge computing.  
 All algorithmic citations reference published IEEE and ACM literature as documented above.
+

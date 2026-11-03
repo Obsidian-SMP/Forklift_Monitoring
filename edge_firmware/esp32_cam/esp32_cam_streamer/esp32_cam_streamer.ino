@@ -336,14 +336,13 @@ void setup() {
 
     // PSRAM & DMA Buffer Allocation
     if (psramFound()) {
-        Serial.println("[Camera] PSRAM detected (4MB). Configuring CIF (400x296) for ultra-low latency 20 FPS stream.");
-        config.frame_size = FRAMESIZE_CIF;      // 400x296: High FPS, low Wi-Fi overhead, ideal for YOLOv8
-        config.jpeg_quality = 14;              // Optimized for Wi-Fi throughput and crisp edges
+        Serial.println("[Camera] PSRAM detected (4MB). Configuring QVGA (320x240) for proven smooth 25 FPS stream.");
+        config.frame_size = FRAMESIZE_QVGA;     // 320x240: Proven zero-lag high-FPS baseline
+        config.jpeg_quality = 12;              // High sharpness with low Wi-Fi overhead
         config.fb_count = 2;                   // Double buffering
-        config.grab_mode = CAMERA_GRAB_LATEST; // CRITICAL: Drops stale frames for 0-latency live view
+        config.grab_mode = CAMERA_GRAB_LATEST; // Drops stale frames for 0-latency live view
         config.fb_location = CAMERA_FB_IN_PSRAM;
     } else {
-
         Serial.println("[Camera] Warning: PSRAM not found! Falling back to QVGA (320x240) in internal DRAM.");
         config.frame_size = FRAMESIZE_QVGA;
         config.jpeg_quality = 14;
@@ -366,18 +365,18 @@ void setup() {
     }
     Serial.println("[Camera] Initialized successfully!");
 
-    // Sensor Configuration & Image Orientation
+    // Sensor Configuration & Image Orientation (Calibrated for OV3660)
     sensor_t *s = esp_camera_sensor_get();
     if (s != NULL) {
         if (s->id.PID == OV3660_PID) {
             Serial.println("[Camera] Detected OV3660 sensor. Applying color & saturation calibration.");
-            s->set_vflip(s, 1);
-            s->set_brightness(s, 1);
-            s->set_saturation(s, -2);
+            s->set_brightness(s, 1);   // Boost brightness slightly (+1)
+            s->set_saturation(s, -2);  // Calibrated saturation
         }
-        // AI-Thinker mount orientation fix
-        s->set_vflip(s, 1);
-        s->set_hmirror(s, 1);
+        // Proven stable orientation and optical corrections:
+        s->set_vflip(s, 1);            // V-Flip ON
+        s->set_hmirror(s, 0);          // H-Mirror OFF (unmirrored text & geometry)
+        s->set_lenc(s, 1);             // Lens correction ON
     }
 
     // Connect to Wi-Fi
