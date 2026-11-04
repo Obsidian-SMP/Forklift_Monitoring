@@ -20,15 +20,15 @@
 
 | Phase | Description | Status | Verification & Test Results |
 | :--- | :--- | :---: | :--- |
-| **Phase 0** | Full Hardware Bring-Up & Concurrent Link | 🟢 Complete & Fully Verified | Nano BLE: ✅ (10 Hz) \| 2x Android Gateways: ✅ (10 Hz) \| ESP32-CAM: ✅ (25 FPS OV3660 + YOLO) \| RPi DHT11: ✅ (0.2 Hz) \| Concurrency: ✅ Zero Lag across all links |
-| **Phase 1** | Backend Foundation & Domain Models | 🟢 Complete | Peewee SQLite WAL mode, ISO-8601 formatting, Custom NumPy JSON Provider, REST APIs |
-| **Phase 2** | Positioning Engine & Sensor Fusion | 🟢 Complete | SignalRingBuffer, Unified Incenter Trilateration (<0.15m error), Fused EKF with ZUPT |
-| **Phase 3** | Vision Pipeline & State Machine | 🟢 Complete | YOLOv8n inference, ROI pallet masking, M/N-K sliding window state machine |
-| **Phase 4** | Safety Engine & Geofencing | 🟢 Complete | Ray-Casting Polygon Geofencing, 5.0g IMU collision shock detector, DHT11 alarms |
-| **Phase 5** | REST API & Real-time WebSockets | 🟢 Complete | Full Flask-SocketIO event bus, telemetry ingestion, assets, logs, alerts |
-| **Phase 6** | Edge Firmware (Nano, ESP32, Android) | 🟢 Complete | Arduino Nano 33 IoT, ESP32-CAM streamer, Kotlin Android Gateway APK, RPi daemon |
-| **Phase 7** | Modern React Dashboard (Frontend) | 🟢 Complete | React 18, Vite, Canvas 2D, Live Log Viewer with component filters, Live Camera Feed |
-| **Phase 8** | Simulation & Integration Testing | 🟢 Complete | 7/7 automated verification tests passing |
+| **Phase 0** | Full Hardware Bring-Up & Concurrent Link | 🟢 Complete | Nano BLE: ✅ (10 Hz) \| 2x Android Gateways: ✅ (10 Hz) \| ESP32-CAM: ✅ (25 FPS OV3660 + YOLO) \| RPi DHT11: ✅ (0.2 Hz) \| Concurrency: ✅ Zero Lag across all links |
+| **Phase 1** | Backend Foundation & Domain Models | ⏳ Pending | Code implemented; pending live end-to-end multi-hour stress testing |
+| **Phase 2** | Positioning Engine & Sensor Fusion | ⏳ Pending | Implementation complete; pending 4-anchor physical trilateration calibration |
+| **Phase 3** | Vision Pipeline & State Machine | ⏳ Pending | Live stream active; pending M/N-K pallet pickup/dropoff physical trials |
+| **Phase 4** | Safety Engine & Geofencing | ⏳ Pending | Geofence logic implemented; pending physical danger zone intrusion tests |
+| **Phase 5** | REST API & Real-time WebSockets | ⏳ Pending | SocketIO event bus verified in Phase 0; pending multi-client scaling test |
+| **Phase 6** | Edge Firmware (Nano, ESP32, Android) | ⏳ Pending | Core firmware running; pending final battery enclosure & multi-anchor flashing |
+| **Phase 7** | Modern React Dashboard (Frontend) | ⏳ Pending | UI rendering live Phase 0 telemetry; pending full workflow operational sign-off |
+| **Phase 8** | Simulation & Integration Testing | ⏳ Pending | Automated test suite passed; pending full multi-hour physical integration trial |
 
 ---
 
@@ -169,4 +169,4 @@ graph TD
 
 ---
 
-*Document Status*: Phase 0 Hardware Bring-Up Fully Verified. Ready for Sensor & Multi-Anchor Scale Testing.
+*Document Status*: Phase 0 Hardware Bring-Up Fully Verified. Phases 1–8 Pending Physical Live Testing.
