@@ -102,12 +102,12 @@ def register_esp32_ip():
         if "," in esp_ip:
             esp_ip = esp_ip.split(",")[0].strip()
 
-        stream_url = f"http://{esp_ip}:80/"
+        stream_url = f"http://{esp_ip}"
         camera_relay.set_stream_url(stream_url)
         camera_relay.start_consumer()
         log_event(
             "INFO",
-            f"ESP32-CAM auto-registered at http://{esp_ip}:80/ - Stream consumer started",
+            f"ESP32-CAM registered at http://{esp_ip} - Stream consumer active",
             "CAMERA",
             data={"ip": esp_ip, "stream_url": stream_url},
         )

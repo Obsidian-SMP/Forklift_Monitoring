@@ -20,7 +20,7 @@
 
 | Phase | Description | Status | Verification & Test Results |
 | :--- | :--- | :---: | :--- |
-| **Phase 0** | Hardware Bring-Up & Telemetry Link | 🟢 Complete | Nano BLE Beacon: ✅ Verified (10 Hz) \| Android Gateway: ✅ Verified (10 Hz) \| ESP32-CAM: ✅ Verified (Zero-Lag 25 FPS) |
+| **Phase 0** | Full Hardware Bring-Up & Concurrent Link | 🟢 Complete & Fully Verified | Nano BLE: ✅ (10 Hz) \| 2x Android Gateways: ✅ (10 Hz) \| ESP32-CAM: ✅ (25 FPS OV3660 + YOLO) \| RPi DHT11: ✅ (0.2 Hz) \| Concurrency: ✅ Zero Lag across all links |
 | **Phase 1** | Backend Foundation & Domain Models | 🟢 Complete | Peewee SQLite WAL mode, ISO-8601 formatting, Custom NumPy JSON Provider, REST APIs |
 | **Phase 2** | Positioning Engine & Sensor Fusion | 🟢 Complete | SignalRingBuffer, Unified Incenter Trilateration (<0.15m error), Fused EKF with ZUPT |
 | **Phase 3** | Vision Pipeline & State Machine | 🟢 Complete | YOLOv8n inference, ROI pallet masking, M/N-K sliding window state machine |
@@ -95,12 +95,28 @@ The following parameters produce a smooth, continuous 25 FPS stream with high sh
 | **JPEG Quality** | `10 – 12` | Crisp edges for YOLO detection without packet bloat |
 | **Vertical Flip** | `s->set_vflip(s, 1)` | Corrects inverted sensor mount |
 | **Horizontal Mirror** | `s->set_hmirror(s, 0)` | Displays true unmirrored warehouse geometry |
-| **Brightness & Saturation** | `brightness = 1`, `saturation = -2` | Balances indoor warehouse lighting |
+| **Brightness, Contrast & Saturation** | `brightness = 0`, `contrast = 1`, `saturation = 2` | Neutral brightness, crisp object contours, rich color saturation |
+| **Runtime Control** | `/control?var=...&val=...` | Allows live browser adjustments of saturation, contrast, quality |
 | **Lens Correction** | `s->set_lenc(s, 1)` | Flattens barrel distortion on wide-angle lens |
 | **Auto Exposure / Gain** | `awb = 1`, `aec2 = 1`, `agc = 1` | Real-time adaptive illumination |
 | **Wi-Fi Power Mode** | `WiFi.setSleep(false)` | Prevents radio sleep for instant packet transit |
 | **Buffer Strategy** | `fb_count = 2`, `CAMERA_GRAB_LATEST` | Always streams newest frame, zero buffering delay |
 | **Power Supply** | **5V Pin (1A+ capacity)** | Independent power rail, bypassing MB USB module |
+
+#### 🎛️ Live Camera Hardware Register Tuning via `/control` Endpoint
+The ESP32-CAM streamer exposes a lightweight REST query endpoint at `http://<ESP32_IP>/control?var=<variable>&val=<value>` allowing on-the-fly hardware tuning directly affecting both the live stream and YOLO inference:
+
+| Query Variable (`var`) | Allowed Range (`val`) | Default | Description & Effect |
+| :--- | :---: | :---: | :--- |
+| `saturation` | `-2` to `2` | `2` | Color vibrancy ($-2$ = washed out, $0$ = normal, $2$ = vivid rich colors) |
+| `contrast` | `-2` to `2` | `1` | Image contrast ($-2$ = flat, $+1/+2$ = sharp edges for YOLO bounding boxes) |
+| `brightness` | `-2` to `2` | `0` | Sensor brightness ($0$ = neutral, $+1$ = brightens, $-1$ = darkens) |
+| `quality` | `10` to `63` | `12` | JPEG compression quality (lower number = higher quality, $12$ is optimal) |
+| `vflip` | `0` or `1` | `1` | Vertical sensor image flip ($1$ = inverted orientation) |
+| `hmirror` | `0` or `1` | `0` | Horizontal mirror ($0$ = unmirrored true physical geometry) |
+| `lenc` | `0` or `1` | `1` | Optical lens correction on wide-angle OV3660 ($1$ = active) |
+| `wb_mode` | `0` to `4` | `0` | White balance ($0$=Auto, $1$=Sunny, $2$=Cloudy, $3$=Office, $4$=Home) |
+| `ae_level` | `-2` to `2` | `0` | Automatic exposure compensation level |
 
 ---
 
@@ -108,15 +124,15 @@ The following parameters produce a smooth, continuous 25 FPS stream with high sh
 
 ```mermaid
 graph TD
-    A[Phase 0 Complete: Nano, Android, ESP32-CAM Verified] --> B[Phase A: Raspberry Pi DHT11 Daemon Verification]
-    B --> C[Phase B: Multi-Phone Gateway Scaling Test 4-6 Anchors]
-    C --> D[Phase C: Dynamic Forklift Positioning & Path Replay]
-    D --> E[Phase D: YOLOv8 Inventory State Machine Integration]
+    A[Phase 0 Complete: Nano, 2x Android, ESP32-CAM, DHT11 Fully Verified Concurrent] --> B[Phase 1: Multi-Anchor Scale Out 4-6 Phones]
+    B --> C[Phase 2: Live Dynamic Positioning & Path Replay Accuracy]
+    C --> D[Phase 3: YOLOv8 Inventory State Machine M/N-K Load-Unload Trials]
+    D --> E[Phase 4: Polygon Danger Zone Geofence & Impact Alarms]
 ```
 
 ### 1. Environmental Telemetry (Raspberry Pi DHT11)
-- [ ] Run `edge_firmware/rpi_sensor/dht_daemon.py` on the Raspberry Pi.
-- [ ] Verify environmental readings appear on the dashboard climate widget and trigger threshold alerts if temperature $>32^\circ\text{C}$ or humidity $>75\%$.
+- [x] Run `edge_firmware/rpi_sensor/dht_daemon.py` on the Raspberry Pi. (Verified: telemetry pushing at 0.2 Hz)
+- [x] Verify environmental readings appear on the dashboard climate widget and trigger threshold alerts if temperature $>32^\circ\text{C}$ or humidity $>75\%$. (Verified: live gauges updating smoothly)
 
 ### 2. Multi-Phone Gateway Scaling Test
 - [ ] Install the Android Gateway APK on 4 to 6 Android smartphones placed at designated warehouse anchor coordinates:
@@ -130,6 +146,26 @@ graph TD
 - [ ] Move the Arduino Nano 33 IoT across the test area.
 - [ ] Verify real-time coordinate updates on the 2D Warehouse Canvas.
 - [ ] Validate entry into polygon Danger Zones triggers real-time visual alarms and audio notifications.
+
+---
+
+## 📌 Tracked Reminders & Future Optimization Notes
+
+### 1. Architectural Decisions (Options A vs. B)
+- **Option A (Active Implementation)**:
+  - Local SQLite with WAL mode, Flask-SocketIO in-memory event bus, and `SignalRingBuffer` for 10 Hz telemetry. Zero external server dependencies; designed for self-contained laptop deployment.
+- **Option B (Alternative Distributed Setup)**:
+  - External centralized message broker (MQTT Mosquitto / Redis PubSub) with PostgreSQL backend. Revisit if deploying to dedicated cloud/on-premise server clusters across multiple buildings.
+
+### 2. Vision Intelligence & Object Detection Tuning (Phase D)
+- **Confidence Threshold Tuning**:
+  - Adjust `AI_CONFIDENCE_THRESHOLD` (currently `0.60` in `backend/.env`) down to `0.45`–`0.50` if boxes/bottles are missed under dim lighting or extreme angles.
+- **Inference Rate & Latency**:
+  - Adjust `AI_INFERENCE_FPS` (currently `5.0` in `backend/.env`) up to `8.0` FPS for faster, smoother bounding box tracking as laptop CPU permits.
+- **Fork Active ROI Masking**:
+  - Calibrate `ROI_PALLET_MASK` (`[ymin, xmin, ymax, xmax]`) based on the final physical mounting angle and focal height of the ESP32-CAM on the forklift mast.
+- **Dataset Augmentation & Class Fine-Tuning**:
+  - Retrain / fine-tune custom model (`my_model.pt`) with varied illumination, reflections, and distances if specific SKUs (`ponds`, `bottle`) exhibit intermittent false negatives.
 
 ---
 

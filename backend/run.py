@@ -261,6 +261,7 @@ def shutdown_gracefully(signum, frame):
     try:
         positioning_engine.stop()
         vision_worker.stop()
+        camera_relay.stop_consumer()
     except Exception as e:
         log_event("WARNING", f"Error during daemon shutdown: {e}", "Shutdown")
     sys.exit(0)
@@ -289,6 +290,7 @@ if __name__ == "__main__":
     # Start Background Daemons
     positioning_engine.start()
     vision_worker.start()
+    camera_relay.start_consumer()
 
     # Launch Flask-SocketIO Server
     try:

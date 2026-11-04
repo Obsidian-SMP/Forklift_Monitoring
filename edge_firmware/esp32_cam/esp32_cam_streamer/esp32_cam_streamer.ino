@@ -18,19 +18,21 @@
 #include "soc/rtc_cntl_reg.h"
 #include "esp_http_server.h"
 
-// -----------------------------------------------------------------------------
-// 1. Wi-Fi & Central Edge Server Configuration
-// -----------------------------------------------------------------------------
-// Configured for warehouse router:
+// =============================================================================
+// 1. HARDWARE & NETWORK CONFIGURATION (Single Place to Edit for ESP32)
+// =============================================================================
+// Wi-Fi Access Point Credentials:
 const char* WIFI_SSID     = "JioFiber-ief7I";
 const char* WIFI_PASSWORD = "Aengirief7Ichaic";
 
-// Central Laptop Backend IP and Port:
+// Central Laptop Backend IP & Port for optional auto-registration ping:
+// (Leave as "" if you prefer connecting strictly via the dashboard or .env)
 const char* LAPTOP_IP   = "192.168.29.217";
 const int   LAPTOP_PORT = 5000;
 
 // Identifier for this forklift asset:
 const char* FORKLIFT_ID = "forklift_1";
+// =============================================================================
 
 // -----------------------------------------------------------------------------
 // 2. AI-Thinker ESP32-CAM Pin Definitions
@@ -114,22 +116,14 @@ static esp_err_t stream_handler(httpd_req_t *req) {
         }
 
         if (res == ESP_OK) {
+            res = httpd_resp_send_chunk(req, _STREAM_BOUNDARY, strlen(_STREAM_BOUNDARY));
+        }
+        if (res == ESP_OK) {
             size_t hlen = snprintf(part_buf, sizeof(part_buf), _STREAM_PART, _jpg_buf_len);
             res = httpd_resp_send_chunk(req, part_buf, hlen);
         }
         if (res == ESP_OK) {
-            // Transmit JPEG payload in 4KB slices to prevent TCP socket TX buffer overflow (IncompleteRead fix)
-            size_t bytes_left = _jpg_buf_len;
-            uint8_t * p = _jpg_buf;
-            while (bytes_left > 0 && res == ESP_OK) {
-                size_t chunk = (bytes_left > 4096) ? 4096 : bytes_left;
-                res = httpd_resp_send_chunk(req, (const char *)p, chunk);
-                p += chunk;
-                bytes_left -= chunk;
-            }
-        }
-        if (res == ESP_OK) {
-            res = httpd_resp_send_chunk(req, _STREAM_BOUNDARY, strlen(_STREAM_BOUNDARY));
+            res = httpd_resp_send_chunk(req, (const char *)_jpg_buf, _jpg_buf_len);
         }
 
         if (fb) {
@@ -212,6 +206,59 @@ static esp_err_t flash_handler(httpd_req_t *req) {
 }
 
 // -----------------------------------------------------------------------------
+// 8. Live Camera Parameter Control Handler (/control?var=saturation&val=2)
+// -----------------------------------------------------------------------------
+static esp_err_t control_handler(httpd_req_t *req) {
+    char param[64];
+    if (httpd_req_get_url_query_str(req, param, sizeof(param)) != ESP_OK) {
+        httpd_resp_send_404(req);
+        return ESP_FAIL;
+    }
+
+    char variable[32] = {0};
+    char value[32] = {0};
+
+    if (httpd_query_key_value(param, "var", variable, sizeof(variable)) != ESP_OK ||
+        httpd_query_key_value(param, "val", value, sizeof(value)) != ESP_OK) {
+        httpd_resp_send_404(req);
+        return ESP_FAIL;
+    }
+
+    int val = atoi(value);
+    sensor_t *s = esp_camera_sensor_get();
+    if (!s) {
+        httpd_resp_send_500(req);
+        return ESP_FAIL;
+    }
+
+    int res = 0;
+    if (strcmp(variable, "saturation") == 0)       res = s->set_saturation(s, val);
+    else if (strcmp(variable, "contrast") == 0)    res = s->set_contrast(s, val);
+    else if (strcmp(variable, "brightness") == 0)  res = s->set_brightness(s, val);
+    else if (strcmp(variable, "quality") == 0)     res = s->set_quality(s, val);
+    else if (strcmp(variable, "vflip") == 0)       res = s->set_vflip(s, val);
+    else if (strcmp(variable, "hmirror") == 0)     res = s->set_hmirror(s, val);
+    else if (strcmp(variable, "lenc") == 0)        res = s->set_lenc(s, val);
+    else if (strcmp(variable, "special_effect") == 0) res = s->set_special_effect(s, val);
+    else if (strcmp(variable, "wb_mode") == 0)     res = s->set_wb_mode(s, val);
+    else if (strcmp(variable, "ae_level") == 0)    res = s->set_ae_level(s, val);
+    else {
+        res = -1;
+    }
+
+    if (res < 0) {
+        httpd_resp_send_500(req);
+        return ESP_FAIL;
+    }
+
+    char resp[128];
+    snprintf(resp, sizeof(resp), "{\"status\":\"ok\",\"variable\":\"%s\",\"value\":%d}", variable, val);
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
+    return httpd_resp_send(req, resp, strlen(resp));
+}
+
+// -----------------------------------------------------------------------------
 // 8. Start HTTP Streaming Server
 // -----------------------------------------------------------------------------
 void startCameraServer() {
@@ -251,12 +298,20 @@ void startCameraServer() {
         .user_ctx  = NULL
     };
 
+    httpd_uri_t control_uri = {
+        .uri       = "/control",
+        .method    = HTTP_GET,
+        .handler   = control_handler,
+        .user_ctx  = NULL
+    };
+
     if (httpd_start(&stream_httpd, &config) == ESP_OK) {
         httpd_register_uri_handler(stream_httpd, &stream_uri);
         httpd_register_uri_handler(stream_httpd, &capture_uri);
         httpd_register_uri_handler(stream_httpd, &status_uri);
         httpd_register_uri_handler(stream_httpd, &flash_uri);
-        Serial.println("[Server] MJPEG Streamer online on Port 80 (/ , /capture, /status, /flash)");
+        httpd_register_uri_handler(stream_httpd, &control_uri);
+        Serial.println("[Server] MJPEG Streamer online on Port 80 (/ , /capture, /status, /flash, /control)");
     } else {
         Serial.println("[Server] Fatal: Failed to start HTTP server!");
     }
@@ -266,7 +321,7 @@ void startCameraServer() {
 // 9. Auto-Register with Laptop Backend
 // -----------------------------------------------------------------------------
 void registerWithLaptopBackend() {
-    if (WiFi.status() != WL_CONNECTED) {
+    if (WiFi.status() != WL_CONNECTED || strlen(LAPTOP_IP) == 0) {
         return;
     }
 
@@ -370,8 +425,9 @@ void setup() {
     if (s != NULL) {
         if (s->id.PID == OV3660_PID) {
             Serial.println("[Camera] Detected OV3660 sensor. Applying color & saturation calibration.");
-            s->set_brightness(s, 1);   // Boost brightness slightly (+1)
-            s->set_saturation(s, -2);  // Calibrated saturation
+            s->set_brightness(s, 0);   // Neutral brightness (fixes washed out white tint)
+            s->set_contrast(s, 1);     // Crisp contrast for clear object contours
+            s->set_saturation(s, 2);   // Rich color saturation (+2 brings out vibrant reds, blues, blacks)
         }
         // Proven stable orientation and optical corrections:
         s->set_vflip(s, 1);            // V-Flip ON

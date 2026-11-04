@@ -40,11 +40,9 @@ class CameraStreamRelay:
     def set_stream_url(self, url: str):
         """Updates target camera URL (e.g. when auto-discovered via HTTP)."""
         clean_url = url.strip()
-        if not clean_url.endswith("/"):
-            clean_url += "/"
         if self._stream_url != clean_url:
             self._stream_url = clean_url
-            log_event("INFO", f"ESP32-CAM stream URL set to: {self._stream_url}", "CAMERA")
+            log_event("INFO", f"ESP32-CAM stream target updated to: {self._stream_url}", "CAMERA")
             if self.running:
                 self.stop_consumer()
                 self.start_consumer()
@@ -100,66 +98,116 @@ class CameraStreamRelay:
             self._consumer_thread.join(timeout=1.5)
         log_event("INFO", "CAMERA", "Camera stream consumer stopped")
 
+    def _get_candidate_stream_urls(self, raw_url: str) -> List[str]:
+        """
+        Derives all possible streaming endpoints for the ESP32-CAM:
+        1. Explicit path if specified (e.g. :81/stream)
+        2. Standard CameraWebServer MJPEG endpoint (:81/stream)
+        3. Dedicated esp32_cam_streamer MJPEG endpoint (:80/)
+        4. Generic root /
+        """
+        candidates = []
+        raw = raw_url.strip()
+        if not raw.startswith("http://") and not raw.startswith("https://"):
+            raw = f"http://{raw}"
+
+        # If user explicitly specified a port and path (e.g. :81/stream), prioritize that
+        if ":81" in raw or "/stream" in raw:
+            candidates.append(raw)
+
+        # Parse host/IP
+        host = raw.replace("http://", "").replace("https://", "").split("/")[0].split(":")[0].strip()
+        if host:
+            candidates.extend([
+                f"http://{host}:81/stream",  # Official Arduino CameraWebServer stream port
+                f"http://{host}:80/",        # Dedicated esp32_cam_streamer stream port
+                f"http://{host}/",
+                f"http://{host}:80/stream",
+            ])
+
+        seen = set()
+        clean = []
+        for c in candidates:
+            if c not in seen:
+                seen.add(c)
+                clean.append(c)
+        return clean
+
     def _pull_mjpeg_loop(self):
         """
-        Continuously reads multipart MJPEG stream from ESP32-CAM port 80.
+        Continuously reads multipart MJPEG stream from ESP32-CAM.
+        Auto-negotiates between CameraWebServer (:81/stream) and esp32_cam_streamer (:80/).
         Includes robust JPEG boundary parsing and seamless fallback to /capture snapshots.
         """
         last_log_time = 0.0
 
         while self.running:
-            url = self._stream_url
-            try:
-                # 1. Attempt persistent MJPEG stream connection
-                now = time.time()
-                if now - last_log_time >= 15.0:
-                    log_event("INFO", f"Connecting to ESP32 stream: {url}", "CAMERA")
-                    last_log_time = now
+            if not self._stream_url.strip():
+                time.sleep(1.0)
+                continue
+            candidate_urls = self._get_candidate_stream_urls(self._stream_url)
+            connected = False
 
-                with requests.get(url, stream=True, timeout=(3.0, 5.0)) as response:
-                    if response.status_code == 200:
-                        bytes_buffer = b""
-                        for chunk in response.iter_content(chunk_size=4096):
-                            if not self.running:
-                                break
-                            bytes_buffer += chunk
-
-                            # Search for JPEG Start of Image (SOI) marker: \xff\xd8
-                            start = bytes_buffer.find(b"\xff\xd8")
-                            if start != -1:
-                                # Trim any leading boundary text or previous frame fragments
-                                bytes_buffer = bytes_buffer[start:]
-                                # Search for JPEG End of Image (EOI) marker: \xff\xd9
-                                end = bytes_buffer.find(b"\xff\xd9")
-                                if end != -1:
-                                    jpeg_data = bytes_buffer[: end + 2]
-                                    bytes_buffer = bytes_buffer[end + 2 :]
-                                    self.update_frame(jpeg_data)
-                            elif len(bytes_buffer) > 200_000:
-                                # Discard buffer if no JPEG SOI marker found after 200KB
-                                bytes_buffer = b""
-                        continue
-
-            except Exception as exc:
-                now = time.time()
-                if now - last_log_time >= 15.0:
-                    log_event("WARNING", f"MJPEG stream dropped ({exc}). Attempting snapshot fallback...", "CAMERA")
-                    last_log_time = now
-
-            # 2. Fallback: Rapid snapshot polling (/capture) if persistent stream drops
-            base_url = url.rstrip("/")
-            capture_url = f"{base_url}/capture"
-            for _ in range(5):
+            for url in candidate_urls:
                 if not self.running:
                     break
                 try:
-                    cap_res = requests.get(capture_url, timeout=2.0)
-                    if cap_res.status_code == 200 and len(cap_res.content) > 1000:
-                        self.update_frame(cap_res.content)
-                        time.sleep(0.1)  # ~10 FPS snapshot polling
+                    now = time.time()
+                    if now - last_log_time >= 15.0:
+                        log_event("INFO", f"Connecting to ESP32 stream: {url}", "CAMERA")
+                        last_log_time = now
+
+                    with requests.get(url, stream=True, timeout=(4.0, None)) as response:
+                        if response.status_code == 200:
+                            bytes_buffer = b""
+                            got_frame = False
+
+                            for chunk in response.iter_content(chunk_size=4096):
+                                if not self.running:
+                                    break
+                                bytes_buffer += chunk
+
+                                # Search for JPEG Start of Image (SOI) marker: \xff\xd8
+                                start = bytes_buffer.find(b"\xff\xd8")
+                                if start != -1:
+                                    bytes_buffer = bytes_buffer[start:]
+                                    # Search for JPEG End of Image (EOI) marker: \xff\xd9
+                                    end = bytes_buffer.find(b"\xff\xd9")
+                                    if end != -1:
+                                        jpeg_data = bytes_buffer[: end + 2]
+                                        bytes_buffer = bytes_buffer[end + 2 :]
+                                        self.update_frame(jpeg_data)
+                                        got_frame = True
+                                        connected = True
+                                elif len(bytes_buffer) > 200_000:
+                                    # If 200KB without SOI, likely HTML page (e.g. index on port 80)
+                                    bytes_buffer = b""
+                                    if not got_frame:
+                                        break  # Try next candidate URL
+
+                            if got_frame:
+                                break  # Stream ended normally; reconnect
                 except Exception:
-                    time.sleep(0.5)
+                    continue  # Try next candidate
+
+            if connected:
+                continue
+
+            # 2. Fallback: Rapid snapshot polling (/capture) if live MJPEG connection fails
+            host = self._stream_url.replace("http://", "").replace("https://", "").split("/")[0].split(":")[0].strip()
+            capture_urls = [f"http://{host}:80/capture", f"http://{host}/capture"]
+            for _ in range(3):
+                if not self.running:
                     break
+                for cap_url in capture_urls:
+                    try:
+                        cap_res = requests.get(cap_url, timeout=1.5)
+                        if cap_res.status_code == 200 and len(cap_res.content) > 1000:
+                            self.update_frame(cap_res.content)
+                            time.sleep(0.1)  # ~10 FPS snapshot polling
+                            break
+                    except Exception:
+                        pass
 
             time.sleep(1.0)
 

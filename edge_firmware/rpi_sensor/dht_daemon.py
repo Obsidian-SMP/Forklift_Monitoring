@@ -4,6 +4,8 @@
 # Purpose: Lightweight client daemon running on Raspberry Pi. Reads ambient
 #          temperature and humidity from GPIO, formats structured JSON, and
 #          pushes telemetry to the laptop central backend at 0.2 Hz (every 5s).
+#Command:
+#python3 dht_daemon.py --laptop-ip [IP_ADDRESS] --pin 21
 # ==============================================================================
 
 import time
@@ -94,7 +96,7 @@ def run_daemon(laptop_ip: str, port: int, pin: int, interval: float, simulate: b
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Raspberry Pi DHT11 Telemetry Daemon")
-    parser.add_argument("--laptop-ip", type=str, default="192.168.1.50", help="IP address of the laptop backend")
+    parser.add_argument("--laptop-ip", type=str, default="192.168.29.217", help="IP address of the laptop backend")
     parser.add_argument("--port", type=int, default=5000, help="Backend port (default: 5000)")
     parser.add_argument("--pin", type=int, default=4, help="Raspberry Pi GPIO Pin (default: 4)")
     parser.add_argument("--interval", type=float, default=5.0, help="Transmission interval in seconds")

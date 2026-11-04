@@ -68,7 +68,8 @@ class Config:
     # ESP32-CAM & Computer Vision
     # -------------------------------------------------------------------------
     # Optional stream URL if pulling directly from ESP32-CAM (Pattern B)
-    ESP32_STREAM_URL = os.getenv("ESP32_STREAM_URL", "http://192.168.1.100:80/")
+    # Loaded directly from .env (ESP32_STREAM_URL); empty default allows auto-discovery
+    ESP32_STREAM_URL = os.getenv("ESP32_STREAM_URL", "")
     
     # YOLO Model Configuration (Trained Warehouse Inventory Model: black_box, blue_box, bottle, ponds, red_box)
     YOLO_MODEL_PATH = os.getenv(

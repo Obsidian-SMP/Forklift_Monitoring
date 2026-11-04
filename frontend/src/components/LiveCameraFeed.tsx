@@ -314,7 +314,7 @@ export const LiveCameraFeed: React.FC<LiveCameraFeedProps> = ({
           <div>
             <span className="text-gray-400">Stream Source: </span>
             <span className="font-mono text-white font-semibold">
-              {cameraStatus?.stream_url || 'http://192.168.1.100:80/'}
+              {cameraStatus?.stream_url || 'Auto-detecting / Standby'}
             </span>
             {cameraStatus?.last_frame_seconds_ago !== null && cameraStatus?.last_frame_seconds_ago !== undefined && (
               <span className="text-gray-500 ml-2">

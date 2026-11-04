@@ -6,9 +6,25 @@
 # ==============================================================================
 
 import os
+import sys
 import cv2
+import functools
 import numpy as np
 from typing import List, Dict, Any, Optional
+
+# Ensure Anaconda packages (Ultralytics >= 8.3.0 for YOLO11) are accessible
+_CONDA_SITE_PACKAGES = r"C:\Users\Sherley\anaconda3\Lib\site-packages"
+if os.path.exists(_CONDA_SITE_PACKAGES) and _CONDA_SITE_PACKAGES not in sys.path:
+    sys.path.insert(0, _CONDA_SITE_PACKAGES)
+
+# Fix PyTorch 2.6+ breaking change (weights_only=True default prevents loading custom models)
+try:
+    import torch
+    if hasattr(torch, "load"):
+        _orig_torch_load = torch.load
+        torch.load = functools.partial(_orig_torch_load, weights_only=False)
+except Exception:
+    pass
 
 from app.core.config import Config
 from app.core.logger import log_event
@@ -43,17 +59,29 @@ class YoloVisionDetector:
             # Fallback path check: if specified path doesn't exist, check standard locations
             resolved_path = model_path
             if not os.path.exists(resolved_path):
-                # Check for standard yolov8n.pt
-                resolved_path = "yolov8n.pt"
+                # Try looking in backend directory or relative
+                backend_path = os.path.join(str(Config.BASE_DIR), os.path.basename(model_path))
+                if os.path.exists(backend_path):
+                    resolved_path = backend_path
+                else:
+                    resolved_path = "yolov8n.pt"
 
             log_event("INFO", "YOLO", f"Loading YOLO model: {resolved_path}")
             self.model = YOLO(resolved_path)
             self.model_name = os.path.basename(resolved_path)
             self.classes = list(self.model.names.values())
-            log_event("INFO", "YOLO", f"YOLO model loaded with {len(self.classes)} classes: {self.classes[:6]}")
+            log_event("INFO", "YOLO", f"YOLO model loaded with {len(self.classes)} classes: {self.classes}")
         except Exception as exc:
-            log_event("ERROR", "YOLO", f"Failed to load YOLO model: {exc}")
-            self.model = None
+            log_event("WARNING", "YOLO", f"Failed to load primary model {model_path}: {exc}. Trying yolov8n.pt fallback...")
+            try:
+                fallback_path = "yolov8n.pt"
+                self.model = YOLO(fallback_path)
+                self.model_name = "yolov8n.pt"
+                self.classes = list(self.model.names.values())
+                log_event("INFO", "YOLO", f"Fallback yolov8n.pt loaded with {len(self.classes)} classes")
+            except Exception as f_exc:
+                log_event("ERROR", "YOLO", f"Fallback YOLO model load failed: {f_exc}")
+                self.model = None
 
     def detect(self, image_bgr: np.ndarray) -> List[Dict[str, Any]]:
         """
