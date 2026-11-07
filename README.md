@@ -70,72 +70,60 @@ The following comprehensive flow graph and specification breakdown detail every 
 ### 1. Unified System Data Flow Diagram
 
 ```mermaid
-flowchart TD
-    subgraph SENSORS ["1. Physical Edge Devices (Forklift & Environment)"]
-        NANO["<b>Arduino Nano 33 IoT</b><br/>• Forklift Asset ID: 'forklift_1'<br/>• LSM6DS3 Accelerometer"]
-        CAM["<b>AI-Thinker ESP32-CAM</b><br/>• OV3660 CMOS Sensor<br/>• 320x240 QVGA @ 25 FPS"]
-        RPI["<b>Raspberry Pi 4</b><br/>• DHT11 Temp/Humidity Sensor<br/>• Sensor ID: 'rpi_warehouse_main'"]
+graph TD
+    subgraph SENSORS [1. Physical Edge Devices]
+        Nano["Arduino Nano 33 IoT<br/>(Asset: forklift_1 + LSM6DS3 IMU)"]
+        Cam["AI-Thinker ESP32-CAM<br/>(OV3660 CIF/QVGA @ 25 FPS)"]
+        RPi["Raspberry Pi 4<br/>(DHT11 Climate Sensor)"]
     end
 
-    subgraph GATEWAYS ["2. Edge Gateways (Perimeter Anchors)"]
-        PHONES["<b>Android Phone Gateways (2–4 Nodes)</b><br/>• BluetoothLeScanner API<br/>• Fixed Anchor Coordinates (X, Y, Z)"]
+    subgraph GATEWAYS [2. Perimeter Anchor Gateways]
+        Phones["Android Phone Gateways<br/>(2 to 4 Anchor Phones at Fixed X,Y,Z)"]
     end
 
-    subgraph LAPTOP ["3. Central Processing Station (Laptop Backend :5000)"]
-        REST_API["<b>Flask REST & Ingestion Endpoints</b><br/>• /api/telemetry/gateway<br/>• /api/telemetry/dht<br/>• /api/camera/register"]
-        
-        CAM_RELAY["<b>In-Memory Camera Relay</b><br/>• camera_stream.py<br/>• Single-Client RAM Buffer"]
-        
-        POS_ENGINE["<b>Positioning & EKF Engine (5 Hz)</b><br/>• SignalRingBuffer (RAM Ring Buffer)<br/>• Incenter Trilateration (Park & Lee)<br/>• Fused EKF + IMU ZUPT Correction"]
-        
-        VISION_ENGINE["<b>Vision & Inventory Engine (5 FPS)</b><br/>• YOLOv8 Goods Detection (Boxes/Bottles)<br/>• Fork Active ROI Masking<br/>• M/N-K Decision State Machine"]
-        
-        SAFETY_ENGINE["<b>Safety & Alerts Coordinator</b><br/>• Ray-Casting Polygon Geofencing<br/>• Collision Shock Detector (>5.0g)<br/>• Climate Threshold Monitor"]
-        
-        SQLITE[("<b>Peewee SQLite (WAL Mode)</b><br/>• warehouse_iot_revised.db<br/>• Inventory Ledger & Audit Trails")]
-        
-        WS_HUB["<b>Flask-SocketIO Real-Time Bus</b><br/>• /socket.io Engine.IO transport"]
+    subgraph LAPTOP [3. Central Processing Station - Laptop Backend :5000]
+        RestAPI["Flask REST Endpoints<br/>(/api/telemetry, /api/camera)"]
+        CamRelay["In-Memory Camera Relay<br/>(Single-Client RAM Buffer)"]
+        PosEngine["Positioning & EKF Engine<br/>(Incenter Trilat + IMU ZUPT @ 5 Hz)"]
+        VisionEngine["Vision & State Machine<br/>(YOLOv8 + M/N-K Decision @ 5 FPS)"]
+        SafetyEngine["Safety & Geofence Coordinator<br/>(Ray-Casting + Impact >5g)"]
+        SQLiteDB[("Peewee SQLite WAL DB<br/>(warehouse_iot_revised.db)")]
+        SocketBus["Flask-SocketIO Event Bus<br/>(Engine.IO WebSocket)"]
     end
 
-    subgraph CLIENT ["4. Modern Operator Dashboard (React 18 + Vite :3000)"]
-        UI_CANVAS["<b>Warehouse 2D Canvas</b><br/>• Live Forklift Dot (X, Y)<br/>• Danger Zones & Trail History"]
-        UI_FEED["<b>Live Vision Panel</b><br/>• 15 FPS Video Stream<br/>• Green BBoxes & Active ROI Overlay<br/>• Real-Time SKU Inventory Cards"]
-        UI_ENV["<b>Environmental Widget</b><br/>• Temp/Humidity Live Gauges<br/>• Threshold Safety Badges"]
-        UI_LOGS["<b>Live Observability Console</b><br/>• Component Filters (GATEWAY, CAM, POS, SYS)<br/>• Instant Color-Coded Log Feed"]
-        UI_DRAWER["<b>Safety Alerts Drawer</b><br/>• Collision Alarms (>5g)<br/>• Danger Zone Breach Audio Alerts"]
+    subgraph DASHBOARD [4. Modern Operator Dashboard - React 18 :3000]
+        UICanvas["Warehouse 2D Canvas<br/>(Live Forklift X,Y + Danger Zones)"]
+        UIFeed["Live Vision Panel<br/>(15 FPS Video + YOLO BBoxes)"]
+        UIEnv["Environmental Widget<br/>(Temp & Humidity Gauges)"]
+        UILogs["Live Observability Terminal<br/>(Real-Time Log Stream)"]
+        UIAlerts["Safety Alerts Drawer<br/>(Collision & Geofence Alarms)"]
     end
 
-    %% Flows from Sensors
-    NANO -->|"<b>Protocol:</b> BLE 5.0 GAP Adv (0xFFFF)<br/><b>Rate:</b> 10 Hz (Broadcast)<br/><b>Data:</b> [AssetID, Ax, Ay, Az, |A| (mg)]"| PHONES
-    CAM -->|"<b>Protocol:</b> HTTP/1.1 MJPEG Multipart<br/><b>Rate:</b> 20–25 FPS (Port 80 / :81)<br/><b>Data:</b> JPEG frame buffers (320x240 @ q=12)"| CAM_RELAY
-    RPI -->|"<b>Protocol:</b> HTTP/1.1 POST JSON<br/><b>Rate:</b> 0.2 Hz (every 5s)<br/><b>Data:</b> {sensor_id, temp, humidity, ts}"| REST_API
-
-    %% Flows from Gateways
-    PHONES -->|"<b>Protocol:</b> HTTP/1.1 POST JSON (Wi-Fi)<br/><b>Rate:</b> 10 Hz per Anchor<br/><b>Data:</b> {gateway_id, beacon_id, rssi, raw_rssi, Ax, Ay, Az, |A|, ts}"| REST_API
+    %% Edge Links
+    Nano -->|BLE 5.0 Adv 10 Hz: Asset ID & Accel| Phones
+    Phones -->|HTTP POST JSON 10 Hz: RSSI & IMU| RestAPI
+    Cam -->|HTTP Multipart MJPEG 25 FPS: Port 80| CamRelay
+    RPi -->|HTTP POST JSON 0.2 Hz: Temp & Humidity| RestAPI
 
     %% Internal Backend Routing
-    REST_API -->|Store RSSI & IMU| POS_ENGINE
-    REST_API -->|Evaluate Climate| SAFETY_ENGINE
-    CAM_RELAY -->|Raw BGR Image Decodes| VISION_ENGINE
-    
-    POS_ENGINE -->|Fused Coordinates X, Y, V| SAFETY_ENGINE
-    POS_ENGINE -->|Emit forklift_position (5 Hz)| WS_HUB
-    
-    VISION_ENGINE -->|M/N-K Load/Drop Coordinates| SQLITE
-    VISION_ENGINE -->|Emit camera_detections (5 FPS)| WS_HUB
-    
-    SAFETY_ENGINE -->|Emit safety_alert (Event-driven)| WS_HUB
-    SAFETY_ENGINE -->|Save Sensor Readings & Alerts| SQLITE
-    
-    REST_API -.->|Emit system_log| WS_HUB
-    CAM_RELAY -.->|"<b>Protocol:</b> HTTP/1.1 MJPEG Stream<br/><b>Rate:</b> 15 FPS<br/><b>Endpoint:</b> /api/camera/stream?annotate=true"| UI_FEED
+    RestAPI -->|Push RSSI & Accel| PosEngine
+    RestAPI -->|Push Climate Telemetry| SafetyEngine
+    CamRelay -->|Raw BGR Frames| VisionEngine
+    PosEngine -->|Fused X,Y,V Coordinates| SafetyEngine
+    PosEngine -->|Emit: forklift_position| SocketBus
+    VisionEngine -->|M/N-K Audit Coordinates| SQLiteDB
+    VisionEngine -->|Emit: camera_detections| SocketBus
+    SafetyEngine -->|Persist Readings & Alarms| SQLiteDB
+    SafetyEngine -->|Emit: safety_alert| SocketBus
+    RestAPI -.->|Emit: system_log| SocketBus
+    CamRelay -.->|HTTP MJPEG Stream: /api/camera/stream| UIFeed
 
-    %% WebSocket Distribution to Frontend
-    WS_HUB ==>|"<b>Protocol:</b> WebSocket Engine.IO<br/><b>Event:</b> 'forklift_position'"| UI_CANVAS
-    WS_HUB ==>|"<b>Protocol:</b> WebSocket Engine.IO<br/><b>Event:</b> 'camera_detections'"| UI_FEED
-    WS_HUB ==>|"<b>Protocol:</b> WebSocket Engine.IO<br/><b>Event:</b> 'sensor_telemetry'"| UI_ENV
-    WS_HUB ==>|"<b>Protocol:</b> WebSocket Engine.IO<br/><b>Event:</b> 'system_log'"| UI_LOGS
-    WS_HUB ==>|"<b>Protocol:</b> WebSocket Engine.IO<br/><b>Event:</b> 'safety_alert'"| UI_DRAWER
+    %% Real-time WebSocket to Frontend
+    SocketBus ==>|WebSocket: forklift_position| UICanvas
+    SocketBus ==>|WebSocket: camera_detections| UIFeed
+    SocketBus ==>|WebSocket: sensor_telemetry| UIEnv
+    SocketBus ==>|WebSocket: system_log| UILogs
+    SocketBus ==>|WebSocket: safety_alert| UIAlerts
 ```
 
 ---
