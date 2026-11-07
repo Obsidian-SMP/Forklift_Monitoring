@@ -7,20 +7,21 @@
 
 ## 📑 Table of Contents
 1. [Architectural Overview](#-architectural-overview)
-2. [Research Papers & Theoretical Grounding](#-research-papers--theoretical-grounding)
-3. [Technology Stack](#-technology-stack)
-4. [Repository Structure](#-repository-structure)
-5. [Quickstart Guide](#-quickstart-guide)
+2. [End-to-End Data Flow & Network Transmission Protocols](#-end-to-end-data-flow--network-transmission-protocols)
+3. [Research Papers & Theoretical Grounding](#-research-papers--theoretical-grounding)
+4. [Technology Stack](#-technology-stack)
+5. [Repository Structure](#-repository-structure)
+6. [Quickstart Guide](#-quickstart-guide)
    - [Central Edge Backend](#1-central-edge-backend)
    - [Modern React Dashboard](#2-modern-react-dashboard)
    - [Edge Hardware & Firmware](#3-edge-hardware--firmware)
-6. [Core System Engines](#-core-system-engines)
+7. [Core System Engines](#-core-system-engines)
    - [Positioning & Sensor Fusion Engine](#positioning--sensor-fusion-engine)
    - [Vision & Load State Machine](#vision--load-state-machine)
    - [Safety & Polygon Geofence Engine](#safety--polygon-geofence-engine)
    - [In-Dashboard Observability & Logging](#in-dashboard-observability--logging)
-7. [REST API & WebSocket Specifications](#-rest-api--websocket-specifications)
-8. [Hardware Bring-Up & Troubleshooting Guide](#-hardware-bring-up--troubleshooting-guide)
+8. [REST API & WebSocket Specifications](#-rest-api--websocket-specifications)
+9. [Hardware Bring-Up & Troubleshooting Guide](#-hardware-bring-up--troubleshooting-guide)
 
 ---
 
@@ -59,6 +60,130 @@ graph TD
         LiveUI --> AlertDrawer[Safety Alerts & Collision Alarms]
     end
 ```
+
+---
+
+## 🔄 End-to-End Data Flow & Network Transmission Protocols
+
+The following comprehensive flow graph and specification breakdown detail every data packet transmitted across the physical edge devices, mobile gateways, central processing station, and web dashboard, including exact schemas, protocols, transmission rates, and functional roles.
+
+### 1. Unified System Data Flow Diagram
+
+```mermaid
+flowchart TD
+    subgraph SENSORS ["1. Physical Edge Devices (Forklift & Environment)"]
+        NANO["<b>Arduino Nano 33 IoT</b><br/>• Forklift Asset ID: 'forklift_1'<br/>• LSM6DS3 Accelerometer"]
+        CAM["<b>AI-Thinker ESP32-CAM</b><br/>• OV3660 CMOS Sensor<br/>• 320x240 QVGA @ 25 FPS"]
+        RPI["<b>Raspberry Pi 4</b><br/>• DHT11 Temp/Humidity Sensor<br/>• Sensor ID: 'rpi_warehouse_main'"]
+    end
+
+    subgraph GATEWAYS ["2. Edge Gateways (Perimeter Anchors)"]
+        PHONES["<b>Android Phone Gateways (2–4 Nodes)</b><br/>• BluetoothLeScanner API<br/>• Fixed Anchor Coordinates (X, Y, Z)"]
+    end
+
+    subgraph LAPTOP ["3. Central Processing Station (Laptop Backend :5000)"]
+        REST_API["<b>Flask REST & Ingestion Endpoints</b><br/>• /api/telemetry/gateway<br/>• /api/telemetry/dht<br/>• /api/camera/register"]
+        
+        CAM_RELAY["<b>In-Memory Camera Relay</b><br/>• camera_stream.py<br/>• Single-Client RAM Buffer"]
+        
+        POS_ENGINE["<b>Positioning & EKF Engine (5 Hz)</b><br/>• SignalRingBuffer (RAM Ring Buffer)<br/>• Incenter Trilateration (Park & Lee)<br/>• Fused EKF + IMU ZUPT Correction"]
+        
+        VISION_ENGINE["<b>Vision & Inventory Engine (5 FPS)</b><br/>• YOLOv8 Goods Detection (Boxes/Bottles)<br/>• Fork Active ROI Masking<br/>• M/N-K Decision State Machine"]
+        
+        SAFETY_ENGINE["<b>Safety & Alerts Coordinator</b><br/>• Ray-Casting Polygon Geofencing<br/>• Collision Shock Detector (>5.0g)<br/>• Climate Threshold Monitor"]
+        
+        SQLITE[("<b>Peewee SQLite (WAL Mode)</b><br/>• warehouse_iot_revised.db<br/>• Inventory Ledger & Audit Trails")]
+        
+        WS_HUB["<b>Flask-SocketIO Real-Time Bus</b><br/>• /socket.io Engine.IO transport"]
+    end
+
+    subgraph CLIENT ["4. Modern Operator Dashboard (React 18 + Vite :3000)"]
+        UI_CANVAS["<b>Warehouse 2D Canvas</b><br/>• Live Forklift Dot (X, Y)<br/>• Danger Zones & Trail History"]
+        UI_FEED["<b>Live Vision Panel</b><br/>• 15 FPS Video Stream<br/>• Green BBoxes & Active ROI Overlay<br/>• Real-Time SKU Inventory Cards"]
+        UI_ENV["<b>Environmental Widget</b><br/>• Temp/Humidity Live Gauges<br/>• Threshold Safety Badges"]
+        UI_LOGS["<b>Live Observability Console</b><br/>• Component Filters (GATEWAY, CAM, POS, SYS)<br/>• Instant Color-Coded Log Feed"]
+        UI_DRAWER["<b>Safety Alerts Drawer</b><br/>• Collision Alarms (>5g)<br/>• Danger Zone Breach Audio Alerts"]
+    end
+
+    %% Flows from Sensors
+    NANO -->|"<b>Protocol:</b> BLE 5.0 GAP Adv (0xFFFF)<br/><b>Rate:</b> 10 Hz (Broadcast)<br/><b>Data:</b> [AssetID, Ax, Ay, Az, |A| (mg)]"| PHONES
+    CAM -->|"<b>Protocol:</b> HTTP/1.1 MJPEG Multipart<br/><b>Rate:</b> 20–25 FPS (Port 80 / :81)<br/><b>Data:</b> JPEG frame buffers (320x240 @ q=12)"| CAM_RELAY
+    RPI -->|"<b>Protocol:</b> HTTP/1.1 POST JSON<br/><b>Rate:</b> 0.2 Hz (every 5s)<br/><b>Data:</b> {sensor_id, temp, humidity, ts}"| REST_API
+
+    %% Flows from Gateways
+    PHONES -->|"<b>Protocol:</b> HTTP/1.1 POST JSON (Wi-Fi)<br/><b>Rate:</b> 10 Hz per Anchor<br/><b>Data:</b> {gateway_id, beacon_id, rssi, raw_rssi, Ax, Ay, Az, |A|, ts}"| REST_API
+
+    %% Internal Backend Routing
+    REST_API -->|Store RSSI & IMU| POS_ENGINE
+    REST_API -->|Evaluate Climate| SAFETY_ENGINE
+    CAM_RELAY -->|Raw BGR Image Decodes| VISION_ENGINE
+    
+    POS_ENGINE -->|Fused Coordinates X, Y, V| SAFETY_ENGINE
+    POS_ENGINE -->|Emit forklift_position (5 Hz)| WS_HUB
+    
+    VISION_ENGINE -->|M/N-K Load/Drop Coordinates| SQLITE
+    VISION_ENGINE -->|Emit camera_detections (5 FPS)| WS_HUB
+    
+    SAFETY_ENGINE -->|Emit safety_alert (Event-driven)| WS_HUB
+    SAFETY_ENGINE -->|Save Sensor Readings & Alerts| SQLITE
+    
+    REST_API -.->|Emit system_log| WS_HUB
+    CAM_RELAY -.->|"<b>Protocol:</b> HTTP/1.1 MJPEG Stream<br/><b>Rate:</b> 15 FPS<br/><b>Endpoint:</b> /api/camera/stream?annotate=true"| UI_FEED
+
+    %% WebSocket Distribution to Frontend
+    WS_HUB ==>|"<b>Protocol:</b> WebSocket Engine.IO<br/><b>Event:</b> 'forklift_position'"| UI_CANVAS
+    WS_HUB ==>|"<b>Protocol:</b> WebSocket Engine.IO<br/><b>Event:</b> 'camera_detections'"| UI_FEED
+    WS_HUB ==>|"<b>Protocol:</b> WebSocket Engine.IO<br/><b>Event:</b> 'sensor_telemetry'"| UI_ENV
+    WS_HUB ==>|"<b>Protocol:</b> WebSocket Engine.IO<br/><b>Event:</b> 'system_log'"| UI_LOGS
+    WS_HUB ==>|"<b>Protocol:</b> WebSocket Engine.IO<br/><b>Event:</b> 'safety_alert'"| UI_DRAWER
+```
+
+---
+
+### 2. Detailed Transmission Channel Specifications
+
+| Channel Name | Source Node | Destination Node | Layer 4/7 Protocol | Cadence / Rate | Transmitted Payload & Data Fields | Functional & Algorithmic Role |
+| :--- | :--- | :--- | :--- | :---: | :--- | :--- |
+| **Asset Beacon Broadcast** | Arduino Nano 33 IoT | Android Phone Gateways | **BLE 5.0 GAP Advertising** (2.4 GHz RF) | **10 Hz** (100 ms) | Manufacturer Data (`0xFFFF`):<br/>• Bytes 0–9: Beacon ID (`"forklift_1"`)<br/>• Bytes 10–15: Scaled 16-bit IMU ($A_x, A_y, A_z$ in $\text{m}g$)<br/>• Bytes 16–17: 16-bit Vector Mag $|A|$ | Non-connectable broadcast; allows unlimited anchor phones to scan concurrently without Bluetooth connection handshakes. |
+| **Gateway Telemetry Upstream** | Android Phone Gateways | Laptop Backend (`:5000`) | **HTTP/1.1 POST JSON** (`/api/telemetry/gateway`) | **10 Hz** per phone | JSON Object:<br/>`gateway_id`: `"phone_1"`<br/>`beacon_id`: `"forklift_1"`<br/>`rssi`: `-65.4` dBm<br/>`raw_rssi`: `-67.0` dBm<br/>`accel_x, accel_y, accel_z`: $g$<br/>`accel_magnitude`: $1.04g$<br/>`timestamp`: Unix float | Ingests perimeter RSSI and IMU acceleration into `SignalRingBuffer` for incenter trilateration and EKF. |
+| **Live MJPEG Video Stream** | AI-Thinker ESP32-CAM | Laptop Camera Relay | **HTTP/1.1 Multipart** (`multipart/x-mixed-replace; boundary=...`) | **20–25 FPS** (Port 80 / :81) | Binary JPEG frame buffer (`image/jpeg`):<br/>• Resolution: $320 \times 240$ QVGA<br/>• Quality: 12 (PSRAM double-buffered)<br/>• Packet size: 4–6 KB per frame | Low-latency live video ingest into laptop RAM. Single persistent connection prevents ESP32 socket starvation. |
+| **Camera Hardware Tuning** | Laptop / Web Browser | AI-Thinker ESP32-CAM | **HTTP/1.1 GET REST** (`/control?var=...&val=...`) | On-Demand | Query parameters:<br/>`var`: `"saturation"`, `"contrast"`, `"brightness"`, etc.<br/>`val`: Integer value ($-2$ to $2$) | Real-time hardware CMOS register manipulation on the OV3660 chip; immediately modifies video feed and YOLO input. |
+| **Environmental Telemetry** | Raspberry Pi 4 | Laptop Backend (`:5000`) | **HTTP/1.1 POST JSON** (`/api/telemetry/dht`) | **0.2 Hz** (Every 5s) | JSON Object:<br/>`sensor_id`: `"rpi_warehouse_main"`<br/>`temperature`: $24.5^\circ\text{C}$<br/>`humidity`: $52.0\%$<br/>`timestamp`: Unix float | Ambient climate monitoring; persists to database and triggers safety alarms if temp $>32^\circ\text{C}$ or humidity $>75\%$. |
+| **Forklift Position Stream** | Laptop Positioning Engine | React Web Dashboard | **WebSocket Event** (`forklift_position`) | **5 Hz** (200 ms) | JSON Object:<br/>`forklift_id`: `"forklift_1"`<br/>`x, y, z`: Float coordinates (meters)<br/>`velocity, heading`: Float<br/>`current_zone`: Zone ID or `null`<br/>`battery`: Percentage<br/>`status`: `"idle"` or `"carrying"` | Drives the 2D Warehouse Canvas with 60 FPS lerp interpolation and zone intrusion detection. |
+| **Vision Detections Stream** | Laptop YOLO Worker | React Web Dashboard | **WebSocket Event** (`camera_detections`) | **5 FPS** | JSON Object:<br/>`detections`: `[{ class_name, confidence, bbox: [x,y,w,h], is_in_fork_roi }]`<br/>`count`: Integer<br/>`loaded_sku`: SKU string or `null`<br/>`is_loaded`: Boolean | Real-time display of detected boxes/bottles with confidence meters and $M/N-K$ load state indicators. |
+| **Multi-Client Video Relay** | Laptop Camera Relay | React Web Dashboard | **HTTP/1.1 MJPEG Stream** (`/api/camera/stream`) | **15 FPS** (Tunable) | Multipart JPEG stream served directly from laptop RAM buffer | Decouples web browser viewers from ESP32-CAM; supports unlimited simultaneous dashboard operators without board dropouts. |
+| **System Event Stream** | Laptop Logging Engine | React Web Dashboard | **WebSocket Event** (`system_log`) | Real-Time (Event-Driven) | JSON Object:<br/>`timestamp`: ISO-8601 string<br/>`level`: `"INFO"`, `"WARNING"`, `"ERROR"`<br/>`component`: `"GATEWAY"`, `"CAMERA"`, `"POSITIONING"`, `"SYSTEM"`<br/>`message`: Human-readable text | Feeds the in-dashboard live observability terminal with instant component filtering. |
+| **Critical Safety Alerts** | Laptop Safety Engine | React Web Dashboard | **WebSocket Event** (`safety_alert`) | Real-Time (Event-Driven) | JSON Object:<br/>`alert_id`: UUID<br/>`alert_type`: `"zone_breach"`, `"impact"`, `"climate"`<br/>`severity`: `"warning"`, `"critical"`<br/>`message`: Alarm text | Triggers audio sirens, banner flashes, and populates the Safety Alerts drawer upon danger zone breach or $>5.0g$ collision. |
+
+---
+
+### 3. End-to-End Data Lifecycle Walkthroughs
+
+#### Trace 1: Indoor Positioning & Collision Shock Pipeline
+1. **Physical Motion & Shock:** As the forklift moves, the Arduino Nano 33 IoT reads its onboard LSM6DS3 accelerometer.
+2. **BLE Broadcast (10 Hz):** The Nano packs the asset ID and calibrated accelerations ($A_x, A_y, A_z, |A|$) into BLE advertisement packets.
+3. **Perimeter Scanning:** Android smartphones stationed at known perimeter coordinates capture the advertisement, measure the RSSI signal strength, and send an HTTP POST request to `http://<laptop_ip>:5000/api/telemetry/gateway`.
+4. **Ring Buffer & Trilateration (5 Hz):** The backend stores the readings in a thread-safe `SignalRingBuffer`. Every 200 ms, the Positioning Engine calculates the raw position using **Park & Lee Incenter Trilateration**.
+5. **Fused EKF with ZUPT:** The Extended Kalman Filter fuses the trilateration fix with linear acceleration, applying Zero-Velocity Updates (ZUPT) to prevent stationary drift.
+6. **Safety Evaluation:** If $|A| > 5.0g$, the Impact Detector immediately generates a `safety_alert` event.
+7. **Dashboard Visualization:** The smoothed $(x, y)$ coordinate is emitted over WebSockets via `forklift_position`, smoothly rendering the forklift dot on the React 2D Canvas.
+
+#### Trace 2: Vision Ingestion & Automated Inventory Auditing Pipeline
+1. **Video Acquisition (25 FPS):** The AI-Thinker ESP32-CAM captures $320 \times 240$ frames using the OV3660 sensor and streams them via HTTP Multipart on Port 80.
+2. **Laptop RAM Buffer:** The `camera_stream.py` background consumer ingests frames directly into RAM, guaranteeing the ESP32 only ever maintains **one** network socket.
+3. **ROI Masking & YOLO Inference (5 FPS):** The Vision Worker decodes frames and executes YOLO detection bounded by the **Fork Active ROI** polygon.
+4. **$M/N-K$ State Machine:**
+   - **Load Transition:** If an object is detected $\ge M$ times across $N$ frames inside the fork ROI, the state machine transitions to `carrying`, generates an automated SKU (e.g. `blue_box-001`), captures $(x_{pick}, y_{pick})$ from the positioning engine, and snaps an evidence photo.
+   - **Drop Transition:** Once the object is undetected for $K$ consecutive frames, the state machine confirms `unload` and logs $(x_{drop}, y_{drop})$ to the SQLite inventory ledger.
+5. **WebSocket & Video Feed:** The annotated video stream and detection cards are broadcast to the React dashboard in real time.
+
+#### Trace 3: Ambient Climate Monitoring Pipeline
+1. **Environmental Sampling:** The Raspberry Pi reads temperature and relative humidity from the DHT11 sensor every 5 seconds.
+2. **HTTP Telemetry Post:** The Pi pushes structured JSON to `http://<laptop_ip>:5000/api/telemetry/dht`.
+3. **Threshold Check & Persistence:** The backend persists the reading to `SensorReading` in SQLite and checks against safe warehouse thresholds ($15^\circ\text{C}$–$32^\circ\text{C}$, $25\%$–$75\%$ RH).
+4. **Live Dashboard Update:** Emits `sensor_telemetry` to the React dashboard, updating the gauge widgets and optimal/excursion status badges.
+
+---
 
 ---
 
