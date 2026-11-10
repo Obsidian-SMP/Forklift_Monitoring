@@ -18,6 +18,8 @@ load_dotenv(BASE_DIR / ".env")
 class Config:
     """Central configuration class with sensible defaults for laptop deployment."""
 
+    BASE_DIR = BASE_DIR
+
     # -------------------------------------------------------------------------
     # Server & Networking
     # -------------------------------------------------------------------------
@@ -51,18 +53,22 @@ class Config:
     BLE_PATH_LOSS_EXPONENT = float(os.getenv("BLE_PATH_LOSS_EXPONENT", 2.0))
     
     # Maximum age of gateway RSSI readings to consider active (seconds)
-    RSSI_MAX_AGE_SECONDS = float(os.getenv("RSSI_MAX_AGE_SECONDS", 2.0))
+    RSSI_MAX_AGE_SECONDS = float(os.getenv("RSSI_MAX_AGE_SECONDS", 1.5))
+
+    # Physical RSSI & Distance Cutoff thresholds (trustworthy range boundary)
+    BLE_RSSI_CUTOFF_DBM = float(os.getenv("BLE_RSSI_CUTOFF_DBM", -92.0))
+    BLE_CUTOFF_DISTANCE_METERS = float(os.getenv("BLE_CUTOFF_DISTANCE_METERS", 8.0))
     
     # Positioning engine calculation frequency (seconds, 0.2s = 5 Hz)
     POSITIONING_INTERVAL_SECONDS = float(os.getenv("POSITIONING_INTERVAL_SECONDS", 0.2))
 
     # Extended Kalman Filter parameters
-    EKF_PROCESS_NOISE = float(os.getenv("EKF_PROCESS_NOISE", 0.25))
-    EKF_MEASUREMENT_NOISE = float(os.getenv("EKF_MEASUREMENT_NOISE", 4.0))
+    EKF_PROCESS_NOISE = float(os.getenv("EKF_PROCESS_NOISE", 0.50))
+    EKF_MEASUREMENT_NOISE = float(os.getenv("EKF_MEASUREMENT_NOISE", 0.50))
 
     # Warehouse default dimensions (meters)
-    WAREHOUSE_WIDTH_METERS = float(os.getenv("WAREHOUSE_WIDTH_METERS", 20.0))
-    WAREHOUSE_LENGTH_METERS = float(os.getenv("WAREHOUSE_LENGTH_METERS", 20.0))
+    WAREHOUSE_WIDTH_METERS = float(os.getenv("WAREHOUSE_WIDTH_METERS", 5.0))
+    WAREHOUSE_LENGTH_METERS = float(os.getenv("WAREHOUSE_LENGTH_METERS", 5.0))
 
     # -------------------------------------------------------------------------
     # ESP32-CAM & Computer Vision

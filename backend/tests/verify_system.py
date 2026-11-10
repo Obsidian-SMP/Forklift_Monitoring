@@ -47,7 +47,8 @@ def test_suite():
     # TEST 1: Database Initialization & WAL Mode
     # -------------------------------------------------------------------------
     print("\n[TEST 1] Verifying SQLite WAL Database Initialization...")
-    init_db()
+    test_db_path = str(Config.BASE_DIR / "warehouse_iot_test_verify.db")
+    init_db(test_db_path)
     with db.connection_context():
         cursor = db.execute_sql("PRAGMA journal_mode;")
         journal_mode = cursor.fetchone()[0]
@@ -71,7 +72,7 @@ def test_suite():
     ]
     sol = solver.solve(gateways_test)
     assert sol is not None, "Trilateration solver returned None"
-    calc_x, calc_y, accuracy = sol
+    calc_x, calc_y, accuracy, method = sol
     error = math.hypot(calc_x - tx, calc_y - ty)
     print(f"  -> True Target: ({tx:.2f}, {ty:.2f}) | Solved: ({calc_x:.2f}, {calc_y:.2f}) | Error: {error:.3f}m")
     assert error < 0.25, f"Trilateration error too large: {error}m"
@@ -206,6 +207,15 @@ def test_suite():
     print("\n" + "=" * 70)
     print(f"  🎉 ALL {passed_tests}/{total_tests} SYSTEM TESTS PASSED SUCCESSFULLY!")
     print("=" * 70 + "\n")
+
+    try:
+        db.close()
+        for ext in ["", "-wal", "-shm"]:
+            fpath = test_db_path + ext
+            if os.path.exists(fpath):
+                os.remove(fpath)
+    except Exception:
+        pass
 
 
 if __name__ == "__main__":

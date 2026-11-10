@@ -1,16 +1,17 @@
 # ==============================================================================
 # File: app/positioning/engine.py
 # Description: Central Positioning Coordinator & Kinematics Engine.
-# Purpose: Orchestrates SignalRingBuffer, Unified Incenter Trilateration, and
-#          IMU-fused Extended Kalman Filtering. Broadcasts smooth coordinates
-#          to frontend over WebSockets at 5 Hz and throttles DB writes to 1 Hz.
+# Purpose: Orchestrates SignalRingBuffer, Generalized Zhao RRW Incenter Trilateration,
+#          Dynamic Parameterized Grid Bayes, and IMU-fused Extended Kalman Filtering
+#          with Zero-Velocity Updates (ZUPT). Supports arbitrary room dimensions,
+#          arbitrary phone counts (triangles, pentagons, etc.), and per-mobile calibration.
 # ==============================================================================
 
 import time
 import math
 import threading
 from datetime import datetime, timezone, timedelta
-from typing import Dict, Optional, Tuple, Any
+from typing import Dict, Optional, Tuple, Any, List
 
 from app.core.config import Config
 from app.core.logger import log_event
@@ -18,7 +19,7 @@ from app.positioning.signal_buffer import signal_buffer
 from app.positioning.trilateration import UnifiedTrilaterationSolver
 from app.positioning.ekf import FusedExtendedKalmanFilter
 from app.safety.geofence import geofence_evaluator
-from app.models.gateway import GatewayNode
+from app.models.gateway import GatewayNode, SystemSetting
 from app.models.forklift import Forklift, ForkliftTrack
 
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -42,9 +43,15 @@ class PositioningEngine:
         self.thread: Optional[threading.Thread] = None
         self.lock = threading.Lock()
 
-        # Cache of gateway coordinates from DB: { gateway_id: { x, y, z, tx_power, path_loss_n } }
+        # Cache of gateway coordinates from DB: { gateway_id: { x, y, z, tx_power, path_loss_n, noise_sigma } }
         self._gateway_cache: Dict[str, Dict[str, Any]] = {}
         self._last_gateway_cache_update = 0.0
+
+        # Dynamic room dimensions
+        self._room_dims = {
+            "width": Config.WAREHOUSE_WIDTH_METERS,
+            "length": Config.WAREHOUSE_LENGTH_METERS,
+        }
 
         # Latest published state
         self._current_state: Dict[str, Any] = {
@@ -57,6 +64,8 @@ class PositioningEngine:
             "confidence": 0.0,
             "accuracy_meters": 0.0,
             "gateway_count": 0,
+            "method": "init",
+            "is_stationary": True,
             "timestamp": None,
         }
 
@@ -99,8 +108,12 @@ class PositioningEngine:
             self._current_state["status"] = status
             self._current_state["loaded_sku"] = loaded_sku
 
+    def invalidate_gateway_cache(self):
+        """Forces immediate refresh of gateway coordinates and room dimensions on next cycle."""
+        self._last_gateway_cache_update = 0.0
+
     def _refresh_gateway_cache_if_needed(self):
-        """Refreshes gateway coordinates from database every 10 seconds."""
+        """Refreshes gateway coordinates and room dimensions from database every 10 seconds."""
         now = time.time()
         if now - self._last_gateway_cache_update < 10.0:
             return
@@ -115,8 +128,13 @@ class PositioningEngine:
                     "z": node.location_z,
                     "tx_power": node.calibrated_tx_power,
                     "path_loss_n": node.calibrated_path_loss_n,
+                    "noise_sigma": getattr(node, "calibrated_noise_sigma", 2.5) or 2.5,
                 }
             self._gateway_cache = new_cache
+
+            # Refresh dynamic room dimensions
+            self._room_dims = SystemSetting.get_room_dimensions()
+
             self._last_gateway_cache_update = now
         except Exception as exc:
             log_event("WARNING", "POSITIONING", f"Gateway cache refresh failed: {exc}")
@@ -135,27 +153,27 @@ class PositioningEngine:
             sleep_time = max(0.01, self.interval - elapsed)
             time.sleep(sleep_time)
 
-    def _compute_step(self):
-        # 1. Fetch filtered RSSI from signal buffer
-        active_signals = signal_buffer.get_active_gateway_signals()
-        
-        # 2. Check for IMU acceleration (Zero-Velocity Detection & Control Input)
-        imu_data = signal_buffer.get_latest_imu(max_age=1.0)
+    def _compute_step(self, now_timestamp: Optional[float] = None):
+        # 1. Fetch classified RSSI signals (heard vs silent) from signal buffer
+        known_ids = list(self._gateway_cache.keys())
+        active_signals, silent_ids = signal_buffer.get_gateway_signals_classified(
+            known_gateway_ids=known_ids,
+            now_timestamp=now_timestamp,
+        )
+
+        # 2. Check IMU variance for Zero-Velocity Updates (ZUPT) and Motion State
+        mean_accel, var_mag, is_stationary = signal_buffer.get_imu_variance(
+            window_seconds=0.5,
+            now_timestamp=now_timestamp,
+        )
         accel_control = None
 
-        if imu_data is not None:
-            ax, ay, az, mag = imu_data
-            # Convert g to m/s^2 (assuming horizontal plane ax, ay)
-            accel_mps2_x = ax * 9.80665
-            accel_mps2_y = ay * 9.80665
-            accel_control = (accel_mps2_x, accel_mps2_y)
+        if is_stationary:
+            # Vehicle verified stopped by IMU: force velocity states to zero to kill drift
+            self.ekf.apply_zupt()
 
-            # ZUPT check: if total horizontal acceleration is negligible (< 0.15 m/s^2), force stationary
-            if math.hypot(accel_mps2_x, accel_mps2_y) < 0.15:
-                self.ekf.apply_zupt()
-
-        # 3. Match active signals with known gateway coordinates
-        gateways_data = []
+        # 3. Build heard and silent gateway data with per-mobile calibration params
+        gateways_data: List[Dict[str, Any]] = []
         for gw_id, rssi in active_signals.items():
             if gw_id in self._gateway_cache:
                 info = self._gateway_cache[gw_id]
@@ -167,22 +185,49 @@ class PositioningEngine:
                         "rssi": rssi,
                         "tx_power": info.get("tx_power"),
                         "path_loss_n": info.get("path_loss_n"),
+                        "noise_sigma": info.get("noise_sigma", 2.5),
+                    }
+                )
+
+        silent_gateways_data: List[Dict[str, Any]] = []
+        for gw_id in silent_ids:
+            if gw_id in self._gateway_cache:
+                info = self._gateway_cache[gw_id]
+                silent_gateways_data.append(
+                    {
+                        "gateway_id": gw_id,
+                        "x": info["x"],
+                        "y": info["y"],
+                        "tx_power": info.get("tx_power"),
+                        "path_loss_n": info.get("path_loss_n"),
+                        "noise_sigma": info.get("noise_sigma", 2.5),
                     }
                 )
 
         # 4. EKF Prediction Phase
         self.ekf.predict(dt=self.interval, accel_mps2=accel_control)
 
-        # 5. Trilateration & Measurement Update (if >= 2 gateways available)
+        # 5. Hybrid Spatial Solving: Zhao RRW Incenter (K >= 3) or Dynamic Grid Bayes (K = 1, 2)
         accuracy = 3.0
+        method_used = "dead_reckoning"
         gw_count = len(gateways_data)
+        room_w = self._room_dims.get("width", Config.WAREHOUSE_WIDTH_METERS)
+        room_l = self._room_dims.get("length", Config.WAREHOUSE_LENGTH_METERS)
 
-        if gw_count >= 2:
-            trilat_res = self.solver.solve(gateways_data)
+        if gw_count >= 1:
+            trilat_res = self.solver.solve(
+                gateways_data=gateways_data,
+                silent_gateways_data=silent_gateways_data,
+                room_width=room_w,
+                room_length=room_l,
+            )
             if trilat_res is not None:
-                tx, ty, accuracy = trilat_res
-                # Update EKF with trilateration measurement
+                tx, ty, accuracy, method_used = trilat_res
+                # Update EKF with spatial measurement
                 self.ekf.update(tx, ty, accuracy_meters=accuracy)
+
+        # Enforce soft boundaries of current room
+        self.ekf.clamp_to_bounds(room_width=room_w, room_length=room_l)
 
         # 6. Extract smooth kinematic state
         state = self.ekf.get_state()
@@ -198,6 +243,9 @@ class PositioningEngine:
             "confidence": round(state["confidence"], 1),
             "accuracy_meters": round(accuracy, 2),
             "gateway_count": gw_count,
+            "method": method_used,
+            "is_stationary": is_stationary,
+            "room": {"width": room_w, "length": room_l},
             "timestamp": now_dt.isoformat(),
         }
 

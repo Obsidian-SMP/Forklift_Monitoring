@@ -28,6 +28,7 @@ class GatewayNode(Model):
     # Per-gateway calibration overrides (falls back to global config if null)
     calibrated_tx_power = FloatField(null=True)
     calibrated_path_loss_n = FloatField(null=True)
+    calibrated_noise_sigma = FloatField(null=True, default=2.5)
 
     is_active = BooleanField(default=True)
     last_seen = DateTimeField(default=lambda: datetime.now(IST))
@@ -38,17 +39,31 @@ class GatewayNode(Model):
         table_name = "gateway_nodes"
 
     def to_dict(self):
+        loc = {
+            "x": round(self.location_x, 2),
+            "y": round(self.location_y, 2),
+            "z": round(self.location_z, 2),
+        }
+        clean_name = (
+            self.name.replace("(Auto-Detected)", "")
+            .replace("(auto-detected)", "")
+            .strip()
+            if self.name
+            else "BLE Gateway"
+        )
         return {
+            "id": self.id,
             "gateway_id": self.gateway_id,
-            "name": self.name,
-            "position": {
-                "x": round(self.location_x, 2),
-                "y": round(self.location_y, 2),
-                "z": round(self.location_z, 2),
-            },
+            "name": clean_name,
+            "location": loc,
+            "position": loc,
+            "location_x": round(self.location_x, 2),
+            "location_y": round(self.location_y, 2),
+            "location_z": round(self.location_z, 2),
             "calibration": {
                 "tx_power": self.calibrated_tx_power,
                 "path_loss_n": self.calibrated_path_loss_n,
+                "noise_sigma": self.calibrated_noise_sigma if self.calibrated_noise_sigma is not None else 2.5,
             },
             "is_active": self.is_active,
             "last_seen": to_iso(self.last_seen),
@@ -90,3 +105,27 @@ class SystemSetting(Model):
             record.value_json = val_str
             record.updated_at = datetime.now(IST)
             record.save()
+
+    @classmethod
+    def get_room_dimensions(cls) -> dict:
+        """Returns dynamic room dimensions {width, length} in meters."""
+        from app.core.config import Config
+        default_dim = {
+            "width": Config.WAREHOUSE_WIDTH_METERS,
+            "length": Config.WAREHOUSE_LENGTH_METERS,
+        }
+        dim = cls.get_setting("room_dimensions", default_dim)
+        if not isinstance(dim, dict) or "width" not in dim or "length" not in dim:
+            return default_dim
+        return {
+            "width": float(dim.get("width", Config.WAREHOUSE_WIDTH_METERS)),
+            "length": float(dim.get("length", Config.WAREHOUSE_LENGTH_METERS)),
+        }
+
+    @classmethod
+    def set_room_dimensions(cls, width: float, length: float):
+        """Updates persistent dynamic room dimensions."""
+        cls.set_setting("room_dimensions", {
+            "width": max(1.0, float(width)),
+            "length": max(1.0, float(length)),
+        })

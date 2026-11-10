@@ -16,6 +16,7 @@ from app.safety.impact_detector import impact_detector
 from app.safety.environmental import environmental_monitor
 from app.models.sensor import SensorReading
 from app.models.forklift import VibrationReading
+from app.api.rssi_routes import record_rssi_packet
 
 telemetry_bp = Blueprint("telemetry", __name__, url_prefix="/api/telemetry")
 
@@ -56,8 +57,10 @@ def ingest_gateway_telemetry():
     except (ValueError, TypeError):
         return jsonify({"error": "rssi must be a valid float"}), 400
 
-    # 1. Non-blocking ingestion into RAM ring buffer for trilateration
-    signal_buffer.record_rssi(gateway_id, forklift_id, rssi_float)
+    socketio = telemetry_bp.socketio if hasattr(telemetry_bp, "socketio") else None
+
+    # 1. Non-blocking ingestion into RAM ring buffer, auto-detection check, rolling log, and rssi_update broadcast
+    record_rssi_packet(gateway_id, forklift_id, rssi_float, socketio=socketio)
 
     # 2. Check for embedded IMU acceleration telemetry
     ax = data.get("ax")

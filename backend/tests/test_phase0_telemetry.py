@@ -37,8 +37,9 @@ def run_phase0_tests():
     print("=" * 70)
 
 
-    # 1. Initialize DB and Flask Test Client
-    init_db()
+    # 1. Initialize isolated Test DB and Flask Test Client
+    test_db_path = str(Config.BASE_DIR / "warehouse_iot_test_phase0.db")
+    init_db(test_db_path)
     app = Flask(__name__)
     app.config["TESTING"] = True
     socketio = SocketIO(app, cors_allowed_origins="*")
@@ -194,6 +195,14 @@ def run_phase0_tests():
     print(f"  ALL {tests_passed}/{total_tests} PHASE 0 TELEMETRY TESTS PASSED SUCCESSFULLY!")
     print("=" * 70 + "\n")
 
+    try:
+        db.close()
+        for ext in ["", "-wal", "-shm"]:
+            fpath = test_db_path + ext
+            if os.path.exists(fpath):
+                os.remove(fpath)
+    except Exception:
+        pass
 
 
 if __name__ == "__main__":

@@ -14,11 +14,12 @@ interface EnvironmentalWidgetProps {
 }
 
 export const EnvironmentalWidget: React.FC<EnvironmentalWidgetProps> = ({ data }) => {
-  const temp = data?.temperature ?? 24.2;
-  const humidity = data?.humidity ?? 52.0;
+  const hasData = data && typeof data.temperature === 'number' && typeof data.humidity === 'number';
+  const temp = hasData ? data.temperature : null;
+  const humidity = hasData ? data.humidity : null;
 
-  const isTempSafe = temp >= 15.0 && temp <= 32.0;
-  const isHumSafe = humidity >= 25.0 && humidity <= 75.0;
+  const isTempSafe = temp !== null ? (temp >= 15.0 && temp <= 32.0) : true;
+  const isHumSafe = humidity !== null ? (humidity >= 25.0 && humidity <= 75.0) : true;
   const isAllSafe = isTempSafe && isHumSafe;
 
   return (
@@ -43,7 +44,11 @@ export const EnvironmentalWidget: React.FC<EnvironmentalWidgetProps> = ({ data }
         </div>
 
         <div>
-          {isAllSafe ? (
+          {!hasData ? (
+            <span className="flex items-center gap-1 text-xs text-muted-foreground bg-muted/30 px-2 py-0.5 rounded-full border border-border">
+              Awaiting Telemetry
+            </span>
+          ) : isAllSafe ? (
             <span className="flex items-center gap-1 text-xs text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/20">
               <ShieldCheck className="h-3 w-3" />
               Optimal
@@ -69,13 +74,18 @@ export const EnvironmentalWidget: React.FC<EnvironmentalWidgetProps> = ({ data }
             <span className="text-[10px] text-gray-500">15 - 32°C</span>
           </div>
           <div className="text-xl font-mono font-bold text-white tracking-wide">
-            {temp.toFixed(1)} <span className="text-xs font-normal text-gray-400">°C</span>
+            {temp !== null ? temp.toFixed(1) : '—'}{' '}
+            <span className="text-xs font-normal text-gray-400">°C</span>
           </div>
           <div className="w-full bg-gray-800 rounded-full h-1.5 mt-2 overflow-hidden">
-            <div
-              className={`h-1.5 rounded-full ${isTempSafe ? 'bg-amber-400' : 'bg-rose-500'}`}
-              style={{ width: `${Math.min(100, Math.max(10, (temp / 45) * 100))}%` }}
-            />
+            {temp !== null ? (
+              <div
+                className={`h-1.5 rounded-full ${isTempSafe ? 'bg-amber-400' : 'bg-rose-500'}`}
+                style={{ width: `${Math.min(100, Math.max(10, (temp / 45) * 100))}%` }}
+              />
+            ) : (
+              <div className="h-1.5 rounded-full bg-muted/30 w-full" />
+            )}
           </div>
         </div>
 
@@ -89,13 +99,18 @@ export const EnvironmentalWidget: React.FC<EnvironmentalWidgetProps> = ({ data }
             <span className="text-[10px] text-gray-500">25 - 75%</span>
           </div>
           <div className="text-xl font-mono font-bold text-white tracking-wide">
-            {humidity.toFixed(1)} <span className="text-xs font-normal text-gray-400">%</span>
+            {humidity !== null ? humidity.toFixed(1) : '—'}{' '}
+            <span className="text-xs font-normal text-gray-400">%</span>
           </div>
           <div className="w-full bg-gray-800 rounded-full h-1.5 mt-2 overflow-hidden">
-            <div
-              className={`h-1.5 rounded-full ${isHumSafe ? 'bg-blue-400' : 'bg-rose-500'}`}
-              style={{ width: `${Math.min(100, Math.max(10, humidity))}%` }}
-            />
+            {humidity !== null ? (
+              <div
+                className={`h-1.5 rounded-full ${isHumSafe ? 'bg-blue-400' : 'bg-rose-500'}`}
+                style={{ width: `${Math.min(100, Math.max(10, humidity))}%` }}
+              />
+            ) : (
+              <div className="h-1.5 rounded-full bg-muted/30 w-full" />
+            )}
           </div>
         </div>
       </div>

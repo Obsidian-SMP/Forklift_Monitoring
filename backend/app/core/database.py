@@ -79,4 +79,13 @@ def init_db(database_path: str = None):
             safe=True,
         )
 
+        # Ensure schema migrations for existing SQLite databases
+        try:
+            cols = [c[1] for c in db.execute_sql("PRAGMA table_info(gateway_nodes)").fetchall()]
+            if "calibrated_noise_sigma" not in cols:
+                db.execute_sql("ALTER TABLE gateway_nodes ADD COLUMN calibrated_noise_sigma FLOAT DEFAULT 2.5")
+                log_event("INFO", "DATABASE", "Added column 'calibrated_noise_sigma' to gateway_nodes")
+        except Exception as mig_err:
+            log_event("WARNING", "DATABASE", f"Schema migration check note: {mig_err}")
+
     log_event("INFO", "DATABASE", f"SQLite database initialized: {target_path}")

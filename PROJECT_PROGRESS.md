@@ -21,10 +21,10 @@
 | Phase | Description | Status | Verification & Test Results |
 | :--- | :--- | :---: | :--- |
 | **Phase 0** | Full Hardware Bring-Up & Concurrent Link | 🟢 Complete | Nano BLE: ✅ (10 Hz) \| 2x Android Gateways: ✅ (10 Hz) \| ESP32-CAM: ✅ (25 FPS OV3660 + YOLO) \| RPi DHT11: ✅ (0.2 Hz) \| Concurrency: ✅ Zero Lag across all links |
-| **Phase 1** | Backend Foundation & Domain Models | ⏳ Pending | Code implemented; pending live end-to-end multi-hour stress testing |
-| **Phase 2** | Positioning Engine & Sensor Fusion | ⏳ Pending | Implementation complete; pending 4-anchor physical trilateration calibration |
-| **Phase 3** | Vision Pipeline & State Machine | ⏳ Pending | Live stream active; pending M/N-K pallet pickup/dropoff physical trials |
-| **Phase 4** | Safety Engine & Geofencing | ⏳ Pending | Geofence logic implemented; pending physical danger zone intrusion tests |
+| **Phase 1** | Backend Foundation & Domain Models | 🟢 Complete | Peewee SQLite WAL architecture, dynamic room dimensions, per-mobile calibration models, and auto-layout endpoints verified |
+| **Phase 2** | Positioning Engine & Sensor Fusion | ⏸️ Shelved / Stashed | Algorithmic pipeline & EKF mathematically audited & verified in simulation (`test_full_pipeline_audit.py`); shelved for physical trials due to physical indoor BLE multipath & low anchor density constraints |
+| **Phase 3** | Vision Pipeline & State Machine | 🎯 Active Priority | Live stream active; next: physical M/N-K pallet pickup/dropoff trials with YOLOv8 & ROI masking |
+| **Phase 4** | Safety Engine & Geofencing | ⏳ Ready | Ray-casting polygon danger zones & IMU impact alarms ready for physical validation |
 | **Phase 5** | REST API & Real-time WebSockets | ⏳ Pending | SocketIO event bus verified in Phase 0; pending multi-client scaling test |
 | **Phase 6** | Edge Firmware (Nano, ESP32, Android) | ⏳ Pending | Core firmware running; pending final battery enclosure & multi-anchor flashing |
 | **Phase 7** | Modern React Dashboard (Frontend) | ⏳ Pending | UI rendering live Phase 0 telemetry; pending full workflow operational sign-off |
@@ -65,6 +65,22 @@
 - **Camera Feed & Vision Panel**:
   - Configured `LiveCameraFeed.tsx` to default to raw video streaming at 15–20 FPS for ultra-low latency, while decoupling YOLOv8 bounding box overlays as a toggle.
   - Added real-time **Live Detected Inventory Objects** panel showing detected class labels, confidence meters, and inside-fork-ROI status.
+
+### 5. BLE Positioning Engine Audit & Shelving Decision
+- **Auto-Discovery & Dynamic Topology**:
+  - Implemented automatic discovery of mobile gateways transmitting BLE packets via `record_rssi_packet()`, assigning geometry-aware default positions based on room dimensions.
+  - Sanitized gateway identifiers and names across backend and frontend (stripped `(Auto-Detected)` label artifacts).
+- **Individual Handset RF Calibration**:
+  - Added individual mobile calibration routes (`POST /api/gateways/<gateway_id>/calibrate`) supporting direct parameters ($P_0, n, \sigma$) and empirical logarithmic distance curve fitting.
+  - Added interactive calibration modal on the frontend RSSI Monitoring page with live 1-meter RSSI capture.
+- **Full Pipeline Audit & Mathematical Optimization**:
+  - Relaxed overly aggressive `BLE_RSSI_CUTOFF_DBM` from `-78.0 dBm` to `-92.0 dBm` and increased `BLE_CUTOFF_DISTANCE_METERS` to `8.0 m`.
+  - Added regularized Levenberg-Marquardt (LM) refinement seeded by Park & Lee Incenter, dropping nominal static trilateration error from $\approx 0.24\text{ m}$ to $< 0.05\text{ m}$.
+  - Tuned EKF measurement noise ($R = 0.50$) and velocity process noise ($Q_{\text{vel}} = 2.5 \times Q$) with Zero-Velocity Updates (ZUPT) driven by Arduino Nano LSM6DS3 IMU variance.
+  - Full automated audit test (`backend/tests/test_full_pipeline_audit.py`) passes 100% with simulation RMSE $< 0.37\text{ m}$.
+- **Shelving Decision**:
+  - In real-world physical trials with only 3 consumer smartphones, physical multipath reflections, human body shadowing, and varied phone antenna radiation patterns degrade physical accuracy beyond industrial acceptance thresholds without high-density anchors or AoA/UWB hardware.
+  - **Action**: Positioning is stashed/shelved to focus on Computer Vision, Inventory State Machines, Safety/Geofencing, and Environmental Monitoring.
 
 ---
 
@@ -124,28 +140,33 @@ The ESP32-CAM streamer exposes a lightweight REST query endpoint at `http://<ESP
 
 ```mermaid
 graph TD
-    A[Phase 0 Complete: Nano, 2x Android, ESP32-CAM, DHT11 Fully Verified Concurrent] --> B[Phase 1: Multi-Anchor Scale Out 4-6 Phones]
-    B --> C[Phase 2: Live Dynamic Positioning & Path Replay Accuracy]
-    C --> D[Phase 3: YOLOv8 Inventory State Machine M/N-K Load-Unload Trials]
-    D --> E[Phase 4: Polygon Danger Zone Geofence & Impact Alarms]
+    A[Phase 0 Complete: Nano, 2x Android, ESP32-CAM, DHT11 Concurrent Bring-Up] --> B[Phase 2: Positioning Stashed & Mathematically Audited]
+    B --> C[Phase 3: YOLOv8 Vision Intelligence & M/N-K Load/Unload Trials]
+    C --> D[Phase 4: Polygon Danger Zone Geofencing & Impact Shock Alarms]
+    D --> E[Phase 5: Environmental Monitoring & Live Inventory Ledger]
+    E --> F[Phase 7: Full System Operational Sign-Off]
 ```
 
-### 1. Environmental Telemetry (Raspberry Pi DHT11)
+### 1. Computer Vision & Pallet Detection (Phase 3 - Immediate Next)
+- [ ] Connect the live ESP32-CAM stream (`http://192.168.29.232` or direct Wi-Fi).
+- [ ] Run real-time YOLOv8 inference with the pallet Region of Interest (ROI) mask active on the forks.
+- [ ] Conduct physical $M/N-K$ load/unload trials:
+  - Place a box/pallet on the forks for $M \ge 3$ consecutive frames $\implies$ triggers automated **LOAD** transition and binds item to forklift.
+  - Remove the box for $K \ge 5$ consecutive frames $\implies$ triggers automated **UNLOAD** transition and updates the warehouse inventory ledger.
+- [ ] Verify detected inventory items appear accurately on the **Inventory Management** dashboard tab without dummy values.
+
+### 2. Safety Engine & Danger Zone Geofencing (Phase 4)
+- [ ] Define and edit interactive polygon danger zones on the **Warehouse Zones** dashboard tab.
+- [ ] Verify Ray-Casting containment algorithm triggers visual and audible alarms upon boundary incursion.
+- [ ] Test Arduino Nano 33 IoT LSM6DS3 collision shock detection ($>4.0g$ or $>5.0g$) to confirm real-time critical impact alarms.
+
+### 3. Environmental Telemetry & Climate Alerts (Phase 5)
 - [x] Run `edge_firmware/rpi_sensor/dht_daemon.py` on the Raspberry Pi. (Verified: telemetry pushing at 0.2 Hz)
-- [x] Verify environmental readings appear on the dashboard climate widget and trigger threshold alerts if temperature $>32^\circ\text{C}$ or humidity $>75\%$. (Verified: live gauges updating smoothly)
+- [ ] Conduct live thermal/humidity alert validation on the **Environment** dashboard tab.
 
-### 2. Multi-Phone Gateway Scaling Test
-- [ ] Install the Android Gateway APK on 4 to 6 Android smartphones placed at designated warehouse anchor coordinates:
-  - Phone 1: $(0.5, 0.5, 2.5)$
-  - Phone 2: $(9.5, 0.5, 2.5)$
-  - Phone 3: $(9.5, 9.5, 2.5)$
-  - Phone 4: $(0.5, 9.5, 2.5)$
-- [ ] Verify concurrent HTTP POST ingestion at 10 Hz without backend socket starvation or database lockups.
-
-### 3. Dynamic Positioning & Geofence Alarms
-- [ ] Move the Arduino Nano 33 IoT across the test area.
-- [ ] Verify real-time coordinate updates on the 2D Warehouse Canvas.
-- [ ] Validate entry into polygon Danger Zones triggers real-time visual alarms and audio notifications.
+### 4. BLE Positioning (Phase 2 - Shelved)
+- [x] Algorithmic pipeline & EKF mathematically verified in simulation suite (`test_full_pipeline_audit.py`).
+- [ ] *Shelved*: Multi-anchor physical deployment paused. Can be revisited if ultra-wideband (UWB) or high-density anchor hardware is integrated.
 
 ---
 

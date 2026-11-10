@@ -143,17 +143,26 @@ class DetectedPallet(Model):
         table_name = "detected_pallets"
 
     def to_dict(self):
+        iso_time = to_iso(self.detected_at)
+        coords = {
+            "x": round(self.forklift_x, 2),
+            "y": round(self.forklift_y, 2),
+            "z": 0.0,
+        }
         return {
             "detection_id": self.detection_id,
+            "object_id": self.detection_id,
             "object_type": self.object_type,
             "forklift_id": self.forklift_id,
-            "location": {
-                "x": round(self.forklift_x, 2),
-                "y": round(self.forklift_y, 2),
-            },
+            "location": coords,
+            "position": coords,
             "confidence": round(self.confidence_score, 2),
-            "photo_url": self.photo_url,
+            "confidence_score": round(self.confidence_score, 2),
+            "photo_url": self.photo_url or "/api/camera/snapshot",
             "status": self.status,
-            "detected_at": to_iso(self.detected_at),
+            "detected_at": iso_time,
+            "detection_timestamp": iso_time,
+            "is_mismatch_flagged": False,
+            "location_mismatch": None,
         }
 

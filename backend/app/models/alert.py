@@ -55,5 +55,6 @@ class SafetyAlert(Model):
             "metadata": self.get_metadata(),
             "is_acknowledged": self.is_acknowledged,
             "created_at": to_iso(self.created_at),
+            "timestamp": to_iso(self.created_at),
         }
 

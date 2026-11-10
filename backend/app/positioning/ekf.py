@@ -65,9 +65,9 @@ class FusedExtendedKalmanFilter:
             dtype=float,
         )
 
-        # Process noise covariance Q
+        # Process noise covariance Q (Paper 2 kinematic model: agile velocity tracking)
         q_pos = self.process_noise * 0.1
-        q_vel = self.process_noise * 1.0
+        q_vel = self.process_noise * 2.5
         self.Q = np.diag([q_pos, q_pos, q_vel, q_vel])
 
         # Measurement matrix H (we measure x and y)
@@ -154,6 +154,8 @@ class FusedExtendedKalmanFilter:
         self.x = self.x + K @ y
         I = np.eye(4)
         self.P = (I - K @ self.H) @ self.P
+        # Enforce numerical symmetry of covariance matrix
+        self.P = 0.5 * (self.P + self.P.T)
         self.last_update_time = time.time()
 
     def apply_zupt(self):
@@ -163,8 +165,19 @@ class FusedExtendedKalmanFilter:
         """
         self.x[2] = 0.0
         self.x[3] = 0.0
-        self.P[2, 2] = 0.05
-        self.P[3, 3] = 0.05
+        self.P[2, 2] = 0.01
+        self.P[3, 3] = 0.01
+
+    def clamp_to_bounds(self, room_width: float, room_length: float, margin: float = 0.05):
+        """
+        Soft-wall boundary enforcement. Clamps position within physical room bounds.
+        """
+        if not self.initialized:
+            return
+        w = max(1.0, float(room_width))
+        l = max(1.0, float(room_length))
+        self.x[0] = float(np.clip(self.x[0], margin, w - margin))
+        self.x[1] = float(np.clip(self.x[1], margin, l - margin))
 
     def get_state(self) -> Dict:
         """Returns clean kinematic state representation."""

@@ -152,3 +152,93 @@ def get_camera_status():
             "latest_detections": clean_detections,
         }
     ), 200
+
+
+# ==============================================================================
+# Legacy Forklift-Specific Camera Aliases
+# ==============================================================================
+
+@camera_bp.route("/forklifts", methods=["GET"])
+def list_camera_forklifts():
+    """List all registered forklifts with camera status (legacy contract)."""
+    is_online = camera_relay.is_camera_online()
+    ip = camera_relay._stream_url.replace("http://", "").split("/")[0] if camera_relay._stream_url else None
+    return jsonify({
+        "forklifts": [
+            {
+                "id": "forklift_001",
+                "ip": ip,
+                "status": "online" if is_online else "offline",
+                "stream_url": "/api/camera/forklift_001/stream" if ip else "/api/camera/stream",
+            }
+        ]
+    }), 200
+
+
+@camera_bp.route("/<forklift_id>/status", methods=["GET"])
+def get_forklift_camera_status(forklift_id):
+    """Camera status for a specific forklift."""
+    is_online = camera_relay.is_camera_online()
+    now = time.time()
+    last_frame_ago = (
+        round(now - camera_relay._last_frame_time, 1)
+        if camera_relay._last_frame_time > 0
+        else None
+    )
+    return jsonify({
+        "status": "online" if is_online else "offline",
+        "forklift_id": forklift_id,
+        "camera": {
+            "online": is_online,
+            "stream_url": str(camera_relay._stream_url),
+            "last_frame_seconds_ago": last_frame_ago,
+        },
+        "timestamp": time.time(),
+    }), 200
+
+
+@camera_bp.route("/<forklift_id>/stream", methods=["GET"])
+def forklift_live_stream(forklift_id):
+    """Live stream proxy for a specific forklift."""
+    fps = min(max(float(request.args.get("fps", 10.0)), 1.0), 30.0)
+    annotate = request.args.get("annotate", "true").lower() in ("true", "1", "yes")
+    return Response(
+        camera_relay.generate_mjpeg_stream(fps=fps, annotate=annotate),
+        mimetype="multipart/x-mixed-replace; boundary=warehouse_frame_boundary",
+    )
+
+
+@camera_bp.route("/<forklift_id>/latest", methods=["GET"])
+@camera_bp.route("/<forklift_id>/frame", methods=["GET"])
+def get_forklift_snapshot(forklift_id):
+    """Latest image snapshot for a specific forklift."""
+    annotate = request.args.get("annotate", "true").lower() in ("true", "1", "yes")
+    frame_bytes = (
+        camera_relay.get_latest_annotated_frame() if annotate else camera_relay.get_latest_frame()
+    )
+    if not frame_bytes:
+        frame_bytes = camera_relay.get_latest_frame()
+    if not frame_bytes:
+        frame_bytes = camera_relay._generate_standby_frame()
+    return Response(frame_bytes, mimetype="image/jpeg")
+
+
+@camera_bp.route("/<forklift_id>/register", methods=["POST"])
+def register_forklift_camera(forklift_id):
+    """Register camera for a specific forklift."""
+    data = request.get_json(silent=True) or {}
+    esp_ip = data.get("ip") or request.args.get("ip")
+    if esp_ip:
+        stream_url = f"http://{esp_ip}"
+        camera_relay.set_stream_url(stream_url)
+        camera_relay.start_consumer()
+        return jsonify({"status": "registered", "forklift_id": forklift_id, "stream_url": stream_url}), 200
+    return jsonify({"error": "ip is required"}), 400
+
+
+@camera_bp.route("/<forklift_id>/unregister", methods=["POST"])
+def unregister_forklift_camera(forklift_id):
+    """Unregister camera for a specific forklift."""
+    camera_relay.stop_consumer()
+    return jsonify({"status": "unregistered", "forklift_id": forklift_id}), 200
+
