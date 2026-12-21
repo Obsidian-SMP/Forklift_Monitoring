@@ -26,8 +26,9 @@ backend/logs/
 backend/uploads/*
 !backend/uploads/.gitkeep
 
-# Model weights
+# Model weights (include custom trained model; ignore other large weights)
 *.pt
+!backend/my_model.pt
 *.onnx
 *.weights
 

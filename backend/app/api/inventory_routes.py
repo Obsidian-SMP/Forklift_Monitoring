@@ -13,6 +13,7 @@ from app.core.logger import log_event
 from app.core.database import db
 from app.models.inventory import InventoryItem, InventoryTransaction, DetectedPallet
 from app.positioning.engine import positioning_engine
+from app.vision.load_state_machine import load_state_machine
 
 IST = timezone(timedelta(hours=5, minutes=30))
 inventory_bp = Blueprint("inventory", __name__, url_prefix="/api/inventory")
@@ -376,6 +377,17 @@ def test_detect():
 # ==============================================================================
 # Warehouse & General Statistics
 # ==============================================================================
+
+@inventory_bp.route("/tally", methods=["GET"])
+def get_inventory_tally():
+    """Returns real-time auto-tallied stock numbers by category, status, and zone."""
+    try:
+        tallies = load_state_machine.get_inventory_tallies()
+        return jsonify(tallies), 200
+    except Exception as e:
+        log_event("ERROR", f"Error in /tally endpoint: {e}", "InventoryAPI")
+        return jsonify({"error": str(e)}), 500
+
 
 @inventory_bp.route("/warehouse-stats", methods=["GET"])
 def get_warehouse_stats():

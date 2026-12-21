@@ -8,9 +8,19 @@ function getNetworkIps(): string[] {
   const result: string[] = [];
   for (const ifaces of Object.values(os.networkInterfaces())) {
     for (const iface of ifaces || []) {
-      if (iface.family === 'IPv4' && !iface.internal) result.push(iface.address);
+      if (iface.family === 'IPv4' && !iface.internal && !iface.address.startsWith('169.254.')) {
+        result.push(iface.address);
+      }
     }
   }
+  // Sort so physical LAN subnets (192.168.*, 10.*, 172.16-31.*) come before virtual adapters
+  result.sort((a, b) => {
+    const aIsLan = a.startsWith('192.168.') || a.startsWith('10.');
+    const bIsLan = b.startsWith('192.168.') || b.startsWith('10.');
+    if (aIsLan && !bIsLan) return -1;
+    if (!aIsLan && bIsLan) return 1;
+    return 0;
+  });
   return result.length ? result : ['localhost'];
 }
 

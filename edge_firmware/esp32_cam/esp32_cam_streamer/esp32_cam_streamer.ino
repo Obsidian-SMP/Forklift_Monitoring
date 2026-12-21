@@ -73,6 +73,7 @@ httpd_handle_t stream_httpd = NULL;
 unsigned long lastHeartbeatTime = 0;
 unsigned long lastWifiCheckTime = 0;
 bool flashLedState = false;
+bool isRegisteredWithBackend = false;
 
 // -----------------------------------------------------------------------------
 // 4. MJPEG Live Stream Request Handler
@@ -95,24 +96,33 @@ static esp_err_t stream_handler(httpd_req_t *req) {
     httpd_resp_set_hdr(req, "Cache-Control", "no-cache, no-store, must-revalidate");
     httpd_resp_set_hdr(req, "Pragma", "no-cache");
 
+    int consecutive_failed_frames = 0;
+
     while (true) {
         fb = esp_camera_fb_get();
         if (!fb) {
-            Serial.println("[Camera] Error: Frame buffer acquisition failed");
-            res = ESP_FAIL;
-        } else {
-            if (fb->format != PIXFORMAT_JPEG) {
-                bool converted = frame2jpg(fb, 80, &_jpg_buf, &_jpg_buf_len);
-                esp_camera_fb_return(fb);
-                fb = NULL;
-                if (!converted) {
-                    Serial.println("[Camera] Error: Non-JPEG conversion failed");
-                    res = ESP_FAIL;
-                }
-            } else {
-                _jpg_buf_len = fb->len;
-                _jpg_buf = fb->buf;
+            consecutive_failed_frames++;
+            if (consecutive_failed_frames >= 4) {
+                Serial.println("[Camera] Error: Consecutive frame buffer acquisition failures. Ending stream.");
+                res = ESP_FAIL;
+                break;
             }
+            delay(15);
+            continue;
+        }
+        consecutive_failed_frames = 0;
+
+        if (fb->format != PIXFORMAT_JPEG) {
+            bool converted = frame2jpg(fb, 80, &_jpg_buf, &_jpg_buf_len);
+            esp_camera_fb_return(fb);
+            fb = NULL;
+            if (!converted) {
+                Serial.println("[Camera] Error: Non-JPEG conversion failed");
+                res = ESP_FAIL;
+            }
+        } else {
+            _jpg_buf_len = fb->len;
+            _jpg_buf = fb->buf;
         }
 
         if (res == ESP_OK) {
@@ -242,6 +252,7 @@ static esp_err_t control_handler(httpd_req_t *req) {
     else if (strcmp(variable, "special_effect") == 0) res = s->set_special_effect(s, val);
     else if (strcmp(variable, "wb_mode") == 0)     res = s->set_wb_mode(s, val);
     else if (strcmp(variable, "ae_level") == 0)    res = s->set_ae_level(s, val);
+    else if (strcmp(variable, "framesize") == 0)   res = s->set_framesize(s, (framesize_t)val);
     else {
         res = -1;
     }
@@ -333,10 +344,12 @@ void registerWithLaptopBackend() {
     http.setTimeout(2500); // Short non-blocking timeout
     int httpCode = http.GET();
 
-    if (httpCode > 0) {
+    if (httpCode == 200 || httpCode == 201) {
         Serial.printf("[Backend] Auto-registration succeeded (HTTP %d)\n", httpCode);
+        isRegisteredWithBackend = true;
     } else {
         Serial.printf("[Backend] Note: Backend ping timed out or offline (%s). Will continue streaming on Port 80.\n", http.errorToString(httpCode).c_str());
+        isRegisteredWithBackend = false;
     }
     http.end();
 }
@@ -391,9 +404,9 @@ void setup() {
 
     // PSRAM & DMA Buffer Allocation
     if (psramFound()) {
-        Serial.println("[Camera] PSRAM detected (4MB). Configuring QVGA (320x240) for proven smooth 25 FPS stream.");
-        config.frame_size = FRAMESIZE_QVGA;     // 320x240: Proven zero-lag high-FPS baseline
-        config.jpeg_quality = 12;              // High sharpness with low Wi-Fi overhead
+        Serial.println("[Camera] PSRAM detected (4MB). Configuring VGA (640x480) for high-precision YOLO vision.");
+        config.frame_size = FRAMESIZE_VGA;     // 640x480: Native YOLO resolution with sharp edge detection
+        config.jpeg_quality = 14;              // Optimal balance of visual sharpness & low latency
         config.fb_count = 2;                   // Double buffering
         config.grab_mode = CAMERA_GRAB_LATEST; // Drops stale frames for 0-latency live view
         config.fb_location = CAMERA_FB_IN_PSRAM;
@@ -480,26 +493,32 @@ void setup() {
 void loop() {
     unsigned long now = millis();
 
-    // 1. Wi-Fi Reconnect Watchdog (Every 5 seconds if disconnected)
-    if (now - lastWifiCheckTime >= 5000) {
+    // 1. Wi-Fi Reconnect Watchdog (Every 10 seconds if disconnected)
+    if (now - lastWifiCheckTime >= 10000) {
         lastWifiCheckTime = now;
         if (WiFi.status() != WL_CONNECTED) {
             Serial.println("[Wi-Fi Watchdog] Connection lost. Attempting reconnect...");
             WiFi.disconnect();
-            WiFi.reconnect();
+            WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
             digitalWrite(STATUS_LED_PIN, HIGH); // Turn off red LED
+            isRegisteredWithBackend = false;    // Reset registration flag
         } else {
             digitalWrite(STATUS_LED_PIN, LOW);  // Turn on red LED
         }
     }
 
-    // 2. Heartbeat Diagnostics (Every 15 seconds)
+    // 2. Heartbeat Diagnostics & Backend Registration Retry (Every 15 seconds)
     if (now - lastHeartbeatTime >= 15000) {
         lastHeartbeatTime = now;
         if (WiFi.status() == WL_CONNECTED) {
             Serial.printf("[Heartbeat] IP: %s | RSSI: %d dBm | Free Heap: %u bytes\n",
                 WiFi.localIP().toString().c_str(), WiFi.RSSI(), esp_get_free_heap_size()
             );
+
+            // Auto-retry registration if backend was offline during initial boot
+            if (!isRegisteredWithBackend) {
+                registerWithLaptopBackend();
+            }
         } else {
             Serial.println("[Heartbeat] Wi-Fi: Disconnected (reconnecting...)");
         }

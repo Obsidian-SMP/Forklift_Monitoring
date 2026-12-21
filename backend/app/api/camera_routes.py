@@ -10,6 +10,8 @@ import time
 from flask import Blueprint, Response, request, jsonify
 
 from app.core.logger import log_event
+from app.core.database import db
+from app.models.forklift import Forklift
 from app.services.camera_stream import camera_relay
 from app.vision.yolo_worker import vision_detector
 
@@ -163,16 +165,36 @@ def list_camera_forklifts():
     """List all registered forklifts with camera status (legacy contract)."""
     is_online = camera_relay.is_camera_online()
     ip = camera_relay._stream_url.replace("http://", "").split("/")[0] if camera_relay._stream_url else None
-    return jsonify({
-        "forklifts": [
-            {
-                "id": "forklift_001",
+    
+    known_ids = set()
+    items = []
+    try:
+        with db.connection_context():
+            db_forklifts = list(Forklift.select())
+            for f in db_forklifts:
+                fid = str(f.forklift_id)
+                known_ids.add(fid)
+                items.append({
+                    "id": fid,
+                    "ip": ip,
+                    "status": "online" if is_online else "offline",
+                    "stream_url": f"/api/camera/{fid}/stream" if ip else "/api/camera/stream",
+                })
+    except Exception:
+        pass
+
+    # Ensure frontend default IDs are present for backward compatibility
+    for fallback_id in ["forklift_1", "forklift-001"]:
+        if fallback_id not in known_ids:
+            items.append({
+                "id": fallback_id,
                 "ip": ip,
                 "status": "online" if is_online else "offline",
-                "stream_url": "/api/camera/forklift_001/stream" if ip else "/api/camera/stream",
-            }
-        ]
-    }), 200
+                "stream_url": f"/api/camera/{fallback_id}/stream" if ip else "/api/camera/stream",
+            })
+            known_ids.add(fallback_id)
+
+    return jsonify({"forklifts": items}), 200
 
 
 @camera_bp.route("/<forklift_id>/status", methods=["GET"])

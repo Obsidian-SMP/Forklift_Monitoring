@@ -23,7 +23,7 @@
 | **Phase 0** | Full Hardware Bring-Up & Concurrent Link | 🟢 Complete | Nano BLE: ✅ (10 Hz) \| 2x Android Gateways: ✅ (10 Hz) \| ESP32-CAM: ✅ (25 FPS OV3660 + YOLO) \| RPi DHT11: ✅ (0.2 Hz) \| Concurrency: ✅ Zero Lag across all links |
 | **Phase 1** | Backend Foundation & Domain Models | 🟢 Complete | Peewee SQLite WAL architecture, dynamic room dimensions, per-mobile calibration models, and auto-layout endpoints verified |
 | **Phase 2** | Positioning Engine & Sensor Fusion | ⏸️ Shelved / Stashed | Algorithmic pipeline & EKF mathematically audited & verified in simulation (`test_full_pipeline_audit.py`); shelved for physical trials due to physical indoor BLE multipath & low anchor density constraints |
-| **Phase 3** | Vision Pipeline & State Machine | 🎯 Active Priority | Live stream active; next: physical M/N-K pallet pickup/dropoff trials with YOLOv8 & ROI masking |
+| **Phase 3** | Vision Pipeline & Spatial State Machine | 🟢 Complete | Pure Vision + Spatial State Machine verified (`test_spatial_state_machine.py`, 5/5 pass): Inbound Check-In, Storage Put-Away, Storage Retrieval (duplicate storm eliminated), Outbound Dispatch, & Velocity Interlock (<0.35 m/s) |
 | **Phase 4** | Safety Engine & Geofencing | ⏳ Ready | Ray-casting polygon danger zones & IMU impact alarms ready for physical validation |
 | **Phase 5** | REST API & Real-time WebSockets | ⏳ Pending | SocketIO event bus verified in Phase 0; pending multi-client scaling test |
 | **Phase 6** | Edge Firmware (Nano, ESP32, Android) | ⏳ Pending | Core firmware running; pending final battery enclosure & multi-anchor flashing |
@@ -147,13 +147,17 @@ graph TD
     E --> F[Phase 7: Full System Operational Sign-Off]
 ```
 
-### 1. Computer Vision & Pallet Detection (Phase 3 - Immediate Next)
-- [ ] Connect the live ESP32-CAM stream (`http://192.168.29.232` or direct Wi-Fi).
-- [ ] Run real-time YOLOv8 inference with the pallet Region of Interest (ROI) mask active on the forks.
-- [ ] Conduct physical $M/N-K$ load/unload trials:
-  - Place a box/pallet on the forks for $M \ge 3$ consecutive frames $\implies$ triggers automated **LOAD** transition and binds item to forklift.
-  - Remove the box for $K \ge 5$ consecutive frames $\implies$ triggers automated **UNLOAD** transition and updates the warehouse inventory ledger.
-- [ ] Verify detected inventory items appear accurately on the **Inventory Management** dashboard tab without dummy values.
+### 1. Computer Vision & Pure Vision + Spatial State Machine (Phase 3 - Verified & Complete)
+- [x] **Firmware Optimization**: Dedicated MJPEG Streamer (`esp32_cam_streamer.ino`) upgraded to VGA (640×480) with double-buffering, transient glitch tolerance, and persistent heartbeat registration.
+- [x] **YOLO Model & PyTorch 2.6 Compatibility**: Resolved `C3k2` layer loading error with Anaconda's Ultralytics 8.4.36; verified all 5 classes (`black_box`, `blue_box`, `bottle`, `ponds`, `red_box`).
+- [x] **Pure Vision + Spatial State Machine**:
+  - **Inbound Check-In**: Picking up an item in `zone_inbound_dock` generates unique serialized SKU, sets `status="in_transit"`, and logs `check_in` transaction (+1 warehouse stock).
+  - **Storage Put-Away**: Unloading in `zone_storage_racks` updates item to `status="in_stock"`, links to rack shelf, logs `dropoff` transaction, and increments shelf count.
+  - **Storage Retrieval / Relocation**: Picking up in `zone_storage_racks` retrieves the *existing* item SKU and transitions to `in_transit`, eliminating the duplicate storm flaw.
+  - **Outbound Check-Out**: Unloading in `zone_outbound_dock` marks item `status="dispatched"` (active stock decremented by 1, dispatched count incremented by 1), and logs `dispatch` transaction.
+  - **Velocity Interlocks**: Vehicle speeds $> 0.35\text{ m/s}$ suppress false load and unload triggers during transit.
+- [x] **Automated Test Suite**: Verified 100% pass across all 5 state machine workflows (`backend/tests/test_spatial_state_machine.py`).
+- [ ] Connect the physical ESP32-CAM stream to run real-world box pickup and dropoff trials.
 
 ### 2. Safety Engine & Danger Zone Geofencing (Phase 4)
 - [ ] Define and edit interactive polygon danger zones on the **Warehouse Zones** dashboard tab.

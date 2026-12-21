@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
-import { AlertTriangle, Camera, Wifi, RefreshCw, Trash2, Plus, X } from 'lucide-react';
+import { AlertTriangle, Camera, Wifi, RefreshCw, Trash2, Plus, X, Layers, Eye, ExternalLink, Info } from 'lucide-react';
 
 interface ForkliftCamera {
   id: string;
@@ -19,13 +19,15 @@ const API_HOST = API_BASE.replace('/api', '');
 
 export default function ForkliftMonitor() {
   const [forklifts, setForklifts] = useState<ForkliftCamera[]>([]);
-  const [selectedForklift, setSelectedForklift] = useState<string>('forklift-001');
+  const [selectedForklift, setSelectedForklift] = useState<string>('forklift_1');
   const [cameraIp, setCameraIp] = useState<string>('');
   const [showIpInput, setShowIpInput] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [showAddForkliftModal, setShowAddForkliftModal] = useState(false);
   const [newForkliftId, setNewForkliftId] = useState<string>('');
+  const [streamMode, setStreamMode] = useState<'annotated' | 'raw' | 'direct'>('annotated');
+  const [refreshKey, setRefreshKey] = useState(0);
 
   // Fetch forklift list on mount
   useEffect(() => {
@@ -354,41 +356,125 @@ export default function ForkliftMonitor() {
           </CardContent>
         </Card>
 
-        {/* Camera Stream */}
-        {currentForklift?.status === 'online' && streamUrl && (
-          <Card>
-            <CardHeader>
-              <CardTitle>Live Camera Stream</CardTitle>
-              <CardDescription>{selectedForklift} - Real-time MJPEG stream</CardDescription>
-            </CardHeader>
-            <CardContent>
-              <div className="bg-black rounded-lg overflow-hidden aspect-video">
-                <img
-                  src={streamUrl}
-                  alt={`${selectedForklift} Camera Stream`}
-                  className="w-full h-full object-contain"
-                  onError={() => setError('Failed to load camera stream')}
-                />
+        {/* Camera Stream Player */}
+        <Card>
+          <CardHeader>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <CardTitle className="flex items-center gap-2">
+                  <Camera className="w-5 h-5 text-blue-500" />
+                  Live Camera Feed
+                </CardTitle>
+                <CardDescription>
+                  {selectedForklift} • {currentForklift?.ip ? `IP: ${currentForklift.ip}` : 'No camera IP registered'}
+                  {currentForklift?.status === 'online' ? (
+                    <span className="ml-2 text-green-600 dark:text-green-400 font-semibold">• Live Online</span>
+                  ) : (
+                    <span className="ml-2 text-yellow-600 dark:text-yellow-400">• Standby / Offline</span>
+                  )}
+                </CardDescription>
               </div>
-            </CardContent>
-          </Card>
-        )}
+              <div className="flex items-center gap-2 flex-wrap">
+                <Button
+                  size="sm"
+                  variant={streamMode === 'annotated' ? 'default' : 'outline'}
+                  onClick={() => {
+                    setError(null);
+                    setStreamMode('annotated');
+                  }}
+                  title="YOLOv8 Detection Boxes & Fork Active ROI"
+                >
+                  <Layers className="w-4 h-4 mr-1.5" />
+                  AI Annotated
+                </Button>
+                <Button
+                  size="sm"
+                  variant={streamMode === 'raw' ? 'default' : 'outline'}
+                  onClick={() => {
+                    setError(null);
+                    setStreamMode('raw');
+                  }}
+                  title="Raw 15 FPS video through backend relay"
+                >
+                  <Eye className="w-4 h-4 mr-1.5" />
+                  Raw Relay
+                </Button>
+                {currentForklift?.ip && (
+                  <Button
+                    size="sm"
+                    variant={streamMode === 'direct' ? 'default' : 'outline'}
+                    onClick={() => {
+                      setError(null);
+                      setStreamMode('direct');
+                    }}
+                    title="Direct connection to ESP32 hardware"
+                  >
+                    <ExternalLink className="w-4 h-4 mr-1.5" />
+                    Direct Hardware
+                  </Button>
+                )}
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    setError(null);
+                    setRefreshKey(prev => prev + 1);
+                    fetchForkliftList();
+                  }}
+                  title="Reconnect and refresh video stream"
+                >
+                  <RefreshCw className="w-4 h-4" />
+                </Button>
+              </div>
+            </div>
+          </CardHeader>
+          <CardContent>
+            {streamMode === 'direct' && currentForklift?.ip ? (
+              <div className="space-y-3">
+                <div className="bg-black rounded-lg overflow-hidden aspect-video flex items-center justify-center relative shadow-inner">
+                  <img
+                    key={`direct-${currentForklift.ip}-${refreshKey}`}
+                    src={`http://${currentForklift.ip}/`}
+                    alt="Direct ESP32 Camera Stream"
+                    className="w-full h-full object-contain"
+                    onError={() => setError('Direct hardware stream unreachable. Ensure ESP32-CAM is powered on and reachable.')}
+                  />
+                </div>
+                <p className="text-xs text-muted-foreground flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-blue-500 animate-pulse"></span>
+                  Streaming directly from ESP32 hardware at <code className="bg-muted px-1.5 py-0.5 rounded font-mono">http://{currentForklift.ip}/</code>.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <div className="bg-black rounded-lg overflow-hidden aspect-video flex items-center justify-center relative shadow-inner">
+                  <img
+                    key={`relay-${streamMode}-${selectedForklift}-${refreshKey}`}
+                    src={`${API_HOST}/api/camera/stream?annotate=${streamMode === 'annotated'}&k=${refreshKey}`}
+                    alt={`${selectedForklift} Camera Stream`}
+                    className="w-full h-full object-contain"
+                    onError={() => setError('Stream relay reconnecting... If camera is busy, please close any direct browser tabs.')}
+                  />
+                </div>
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between text-xs text-muted-foreground gap-1">
+                  <span className="flex items-center gap-1.5">
+                    <span className={`w-2 h-2 rounded-full ${currentForklift?.status === 'online' ? 'bg-green-500' : 'bg-yellow-500'} animate-pulse`}></span>
+                    Backend Relay Mode: <strong className="text-foreground">{streamMode === 'annotated' ? 'YOLOv8 Detection + Fork ROI' : 'Raw Relay'}</strong>
+                  </span>
+                  <span>10-15 FPS • Multi-Client Zero-Contention Relay</span>
+                </div>
+              </div>
+            )}
+          </CardContent>
+        </Card>
 
-        {currentForklift && currentForklift.status !== 'online' && (
-          <Card>
-            <CardHeader>
-              <CardTitle>Camera Offline</CardTitle>
-              <CardDescription>{selectedForklift}</CardDescription>
-            </CardHeader>
-            <CardContent className="flex items-center justify-center h-64 bg-muted rounded">
-              <div className="text-center">
-                <Camera className="w-12 h-12 text-muted-foreground mx-auto mb-2" />
-                <p className="text-muted-foreground">Camera is offline or not registered</p>
-                <p className="text-sm text-muted-foreground">Register a camera to start monitoring</p>
-              </div>
-            </CardContent>
-          </Card>
-        )}
+        {/* Informational Tip Alert */}
+        <Alert className="border-blue-500 bg-blue-500/10">
+          <Info className="h-4 w-4 text-blue-600 dark:text-blue-400" />
+          <AlertDescription className="text-blue-800 dark:text-blue-300 text-sm">
+            <strong>Single-Client Hardware Tip:</strong> The AI-Thinker ESP32-CAM serves only 1 HTTP stream client at a time. The central backend relay connects to the ESP32 and broadcasts the stream to multiple dashboard viewers simultaneously. <strong>Please close any direct <code className="font-mono bg-blue-500/20 px-1 rounded">http://192.168.29.232/</code> browser tabs</strong> so the laptop backend relay can ingest video without socket contention.
+          </AlertDescription>
+        </Alert>
 
         {/* Stream Info */}
         {currentForklift?.ip && (

@@ -10,12 +10,23 @@ import sys
 import cv2
 import functools
 import numpy as np
+from pathlib import Path
 from typing import List, Dict, Any, Optional
 
-# Ensure Anaconda packages (Ultralytics >= 8.3.0 for YOLO11) are accessible
-_CONDA_SITE_PACKAGES = r"C:\Users\Sherley\anaconda3\Lib\site-packages"
-if os.path.exists(_CONDA_SITE_PACKAGES) and _CONDA_SITE_PACKAGES not in sys.path:
-    sys.path.insert(0, _CONDA_SITE_PACKAGES)
+# Ensure Anaconda/Miniconda packages (Ultralytics >= 8.3.0 for YOLO11/C3k2) are accessible
+# without hardcoding a specific user's path. Override with CONDA_SITE_PACKAGES if needed.
+_py_ver = f"python{sys.version_info.major}.{sys.version_info.minor}"
+_conda_candidates = [
+    os.getenv("CONDA_SITE_PACKAGES", ""),
+    str(Path.home() / "anaconda3" / "Lib" / "site-packages"),
+    str(Path.home() / "miniconda3" / "Lib" / "site-packages"),
+    str(Path.home() / "anaconda3" / "lib" / _py_ver / "site-packages"),
+    str(Path.home() / "miniconda3" / "lib" / _py_ver / "site-packages"),
+]
+for _candidate in _conda_candidates:
+    if _candidate and os.path.exists(_candidate) and _candidate not in sys.path:
+        sys.path.insert(0, _candidate)
+        break
 
 # Fix PyTorch 2.6+ breaking change (weights_only=True default prevents loading custom models)
 try:
@@ -182,9 +193,11 @@ class YoloVisionDetector:
         # Draw detected objects
         for det in detections:
             x, y, bw, bh = det["bbox"]
-            color = (0, 255, 0) if det["is_in_fork_roi"] else (180, 180, 180)
+            color = (0, 255, 0) if det.get("is_in_fork_roi", False) else (180, 180, 180)
+            class_name = det.get("class_name", "object")
+            confidence = det.get("confidence", 0.0)
             cv2.rectangle(annotated, (x, y), (x + bw, y + bh), color, 2)
-            label = f"{det['class_name']} {det['confidence']*100:.0f}%"
+            label = f"{class_name} {confidence*100:.0f}%"
             cv2.putText(
                 annotated,
                 label,

@@ -75,7 +75,7 @@ class CameraStreamRelay:
         with self._lock:
             return list(self._latest_detections)
 
-    def is_camera_online(self, max_timeout: float = 4.0) -> bool:
+    def is_camera_online(self, max_timeout: float = 6.0) -> bool:
         """Checks if frames have been received within the timeout window."""
         with self._lock:
             if self._latest_jpeg is None:
@@ -119,10 +119,10 @@ class CameraStreamRelay:
         host = raw.replace("http://", "").replace("https://", "").split("/")[0].split(":")[0].strip()
         if host:
             candidates.extend([
-                f"http://{host}:81/stream",  # Official Arduino CameraWebServer stream port
-                f"http://{host}:80/",        # Dedicated esp32_cam_streamer stream port
-                f"http://{host}/",
-                f"http://{host}:80/stream",
+                f"http://{host}/",           # Dedicated esp32_cam_streamer root stream
+                f"http://{host}:80/",        # Dedicated esp32_cam_streamer port 80
+                f"http://{host}/stream",     # Dedicated esp32_cam_streamer /stream alias
+                f"http://{host}:81/stream",  # Legacy Arduino CameraWebServer stream port
             ])
 
         seen = set()
@@ -157,7 +157,7 @@ class CameraStreamRelay:
                         log_event("INFO", f"Connecting to ESP32 stream: {url}", "CAMERA")
                         last_log_time = now
 
-                    with requests.get(url, stream=True, timeout=(4.0, None)) as response:
+                    with requests.get(url, stream=True, timeout=(3.0, 5.0)) as response:
                         if response.status_code == 200:
                             bytes_buffer = b""
                             got_frame = False
@@ -180,10 +180,13 @@ class CameraStreamRelay:
                                         got_frame = True
                                         connected = True
                                 elif len(bytes_buffer) > 200_000:
-                                    # If 200KB without SOI, likely HTML page (e.g. index on port 80)
+                                    # If 200KB without SOI, clear buffer and try next candidate URL
                                     bytes_buffer = b""
                                     if not got_frame:
-                                        break  # Try next candidate URL
+                                        break
+
+                                if len(bytes_buffer) > 400_000:
+                                    bytes_buffer = b""
 
                             if got_frame:
                                 break  # Stream ended normally; reconnect

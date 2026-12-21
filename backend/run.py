@@ -80,60 +80,55 @@ def seed_database_defaults():
                 )
             log_event("INFO", "Seeded 4 default BLE perimeter gateway anchors", "Bootstrap")
 
-        # 3. Default Warehouse Geofence Zones
-        if WarehouseZone.select().count() == 0:
-            # Danger Zone 1: Battery Charging & Chemical Hazard
-            danger_zone = WarehouseZone(
-                zone_id="zone_danger_chem",
-                name="High-Voltage & Chemical Vault",
-                zone_type="danger",
-                color="#ef4444",
-                notify_on_entry=True,
-                is_active=True,
-            )
-            danger_zone.set_points([
-                {"x": 1.0, "y": 1.0},
-                {"x": 3.5, "y": 1.0},
-                {"x": 3.5, "y": 3.5},
-                {"x": 1.0, "y": 3.5},
-            ])
-            danger_zone.save()
-
-            # Loading Zone 1: Inbound Logistics Bay
-            loading_zone = WarehouseZone(
-                zone_id="zone_loading_dock",
-                name="Inbound Loading Dock",
-                zone_type="loading",
-                color="#3b82f6",
-                notify_on_entry=False,
-                is_active=True,
-            )
-            loading_zone.set_points([
-                {"x": 6.5, "y": 1.0},
-                {"x": 9.0, "y": 1.0},
-                {"x": 9.0, "y": 4.0},
-                {"x": 6.5, "y": 4.0},
-            ])
-            loading_zone.save()
-
-            # Storage Zone 1: High-Density Pallet Racking
-            storage_zone = WarehouseZone(
-                zone_id="zone_storage_racks",
-                name="Central Racking Bay A",
-                zone_type="storage",
-                color="#10b981",
-                notify_on_entry=False,
-                is_active=True,
-            )
-            storage_zone.set_points([
-                {"x": 1.5, "y": 5.5},
-                {"x": 8.5, "y": 5.5},
-                {"x": 8.5, "y": 8.5},
-                {"x": 1.5, "y": 8.5},
-            ])
-            storage_zone.save()
-
-            log_event("INFO", "Seeded 3 default warehouse zones (Danger, Loading, Storage)", "Bootstrap")
+        # 3. Default Warehouse Geofence Zones (Inbound, Storage, Outbound, Danger)
+        standard_zones = [
+            {
+                "id": "zone_inbound_dock",
+                "name": "Inbound Receiving Dock",
+                "type": "loading",
+                "color": "#3b82f6",
+                "notify": False,
+                "points": [{"x": 0.2, "y": 0.2}, {"x": 1.8, "y": 0.2}, {"x": 1.8, "y": 1.8}, {"x": 0.2, "y": 1.8}],
+            },
+            {
+                "id": "zone_storage_racks",
+                "name": "Central Racking Bay A",
+                "type": "storage",
+                "color": "#10b981",
+                "notify": False,
+                "points": [{"x": 2.2, "y": 1.8}, {"x": 4.8, "y": 1.8}, {"x": 4.8, "y": 4.8}, {"x": 2.2, "y": 4.8}],
+            },
+            {
+                "id": "zone_outbound_dock",
+                "name": "Outbound Shipping Dock",
+                "type": "dispatch",
+                "color": "#f59e0b",
+                "notify": False,
+                "points": [{"x": 0.2, "y": 3.2}, {"x": 1.8, "y": 3.2}, {"x": 1.8, "y": 4.8}, {"x": 0.2, "y": 4.8}],
+            },
+            {
+                "id": "zone_danger_vault",
+                "name": "High-Voltage & Chemical Vault",
+                "type": "danger",
+                "color": "#ef4444",
+                "notify": True,
+                "points": [{"x": 2.5, "y": 0.2}, {"x": 4.5, "y": 0.2}, {"x": 4.5, "y": 1.4}, {"x": 2.5, "y": 1.4}],
+            },
+        ]
+        for sz in standard_zones:
+            existing_zone = WarehouseZone.get_or_none(WarehouseZone.zone_id == sz["id"])
+            if not existing_zone:
+                z = WarehouseZone(
+                    zone_id=sz["id"],
+                    name=sz["name"],
+                    zone_type=sz["type"],
+                    color=sz["color"],
+                    notify_on_entry=sz["notify"],
+                    is_active=True,
+                )
+                z.set_points(sz["points"])
+                z.save()
+                log_event("INFO", f"Seeded standard zone '{sz['name']}' ({sz['type']})", "Bootstrap")
 
         # 4. Default Inventory Items
         if InventoryItem.select().count() == 0:

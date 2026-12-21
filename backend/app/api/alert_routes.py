@@ -73,6 +73,25 @@ def acknowledge_alert(alert_id: str):
         return jsonify({"error": "Database error"}), 500
 
 
+def _parse_created_at(val):
+    """Safely converts a datetime object or ISO string to a timezone-aware datetime."""
+    if not val:
+        return None
+    if isinstance(val, datetime):
+        return val if val.tzinfo else val.replace(tzinfo=IST)
+    if isinstance(val, str):
+        try:
+            dt = datetime.fromisoformat(val.replace("Z", "+00:00"))
+            return dt if dt.tzinfo else dt.replace(tzinfo=IST)
+        except Exception:
+            try:
+                dt = datetime.strptime(val[:19], "%Y-%m-%d %H:%M:%S")
+                return dt.replace(tzinfo=IST)
+            except Exception:
+                return None
+    return None
+
+
 @alert_bp.route("/statistics", methods=["GET"])
 def get_alert_statistics():
     """Returns alert counts grouped by severity and acknowledgement status."""
@@ -87,10 +106,11 @@ def get_alert_statistics():
         warning = sum(1 for a in all_alerts if a.severity in ("warning", "high", "medium"))
         info = sum(1 for a in all_alerts if a.severity in ("info", "low"))
         
-        recent_24h = sum(
-            1 for a in all_alerts 
-            if a.created_at and (now - (a.created_at if a.created_at.tzinfo else a.created_at.replace(tzinfo=IST))).total_seconds() < 86400
-        )
+        def is_recent(a):
+            dt = _parse_created_at(a.created_at)
+            return dt is not None and (now - dt).total_seconds() < 86400
+
+        recent_24h = sum(1 for a in all_alerts if is_recent(a))
 
         return jsonify({
             "total": total,

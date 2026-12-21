@@ -62,6 +62,35 @@ class WarehouseZone(Model):
         except (ValueError, TypeError):
             return []
 
+    def contains_point(self, x: float, y: float) -> bool:
+        """Evaluates whether (x, y) is inside the zone using ray-casting algorithm."""
+        try:
+            # Fast bounding box pre-filter
+            if not (float(self.min_x) <= x <= float(self.max_x) and float(self.min_y) <= y <= float(self.max_y)):
+                return False
+        except (ValueError, TypeError):
+            return False
+
+        points = self.get_points()
+        if len(points) < 3:
+            # Fall back to bounding box check for 2-point or incomplete definitions
+            try:
+                return float(self.min_x) <= x <= float(self.max_x) and float(self.min_y) <= y <= float(self.max_y)
+            except Exception:
+                return False
+
+        # Ray-casting algorithm for 2D polygon inclusion
+        inside = False
+        n = len(points)
+        j = n - 1
+        for i in range(n):
+            xi, yi = points[i].get("x", 0.0), points[i].get("y", 0.0)
+            xj, yj = points[j].get("x", 0.0), points[j].get("y", 0.0)
+            if ((yi > y) != (yj > y)) and (x < (xj - xi) * (y - yi) / ((yj - yi) if (yj - yi) != 0 else 1e-9) + xi):
+                inside = not inside
+            j = i
+        return inside
+
     def to_dict(self):
         return {
             "id": self.id,
