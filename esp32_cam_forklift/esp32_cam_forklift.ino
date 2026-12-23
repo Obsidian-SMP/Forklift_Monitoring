@@ -38,11 +38,12 @@
 #define HREF_GPIO_NUM     23
 #define PCLK_GPIO_NUM     22
 #define LED_GPIO_NUM       4
+#define STATUS_LED_PIN    33
 
 // ============ CONFIGURATION ============
 const char* ssid = "Me";
 const char* password = "noname101";
-const char* RPI_IP = "10.136.57.165";
+const char* RPI_IP = "10.125.95.238";
 const int RPI_PORT = 5000;
 const char* FORKLIFT_ID = "forklift_1";
 
@@ -50,6 +51,8 @@ const char* FORKLIFT_ID = "forklift_1";
 const unsigned long CAPTURE_INTERVAL = 1000;  // 1 second
 unsigned long lastCaptureTime = 0;
 int captureCount = 0;
+unsigned long lastRedLedBlinkTime = 0;
+bool redLedState = false;
 
 // Camera server
 httpd_handle_t stream_httpd = NULL;
@@ -122,7 +125,12 @@ void setup() {
   esp_err_t err = esp_camera_init(&config);
   if (err != ESP_OK) {
     Serial.printf("✗ Camera init failed with error 0x%x\n", err);
-    return;
+    while (true) {
+      digitalWrite(STATUS_LED_PIN, LOW);
+      delay(100);
+      digitalWrite(STATUS_LED_PIN, HIGH);
+      delay(100);
+    }
   }
   Serial.println("✓ Camera initialized successfully");
 
@@ -139,6 +147,8 @@ void setup() {
 
   // Setup LED Flash
   setupLedFlash(LED_GPIO_NUM);
+  pinMode(STATUS_LED_PIN, OUTPUT);
+  digitalWrite(STATUS_LED_PIN, HIGH);
 
   // Connect to WiFi
   WiFi.begin(ssid, password);
@@ -147,9 +157,13 @@ void setup() {
   Serial.print("Connecting to WiFi: ");
   Serial.print(ssid);
   while (WiFi.status() != WL_CONNECTED) {
-    delay(500);
+    digitalWrite(STATUS_LED_PIN, LOW);
+    delay(250);
+    digitalWrite(STATUS_LED_PIN, HIGH);
+    delay(250);
     Serial.print(".");
   }
+  digitalWrite(STATUS_LED_PIN, LOW);
   Serial.println("\n✓ WiFi connected!");
   Serial.print("IP Address: ");
   Serial.println(WiFi.localIP());
@@ -167,6 +181,17 @@ void setup() {
 
 // ============ MAIN LOOP ============
 void loop() {
+  if (WiFi.status() == WL_CONNECTED) {
+    digitalWrite(STATUS_LED_PIN, LOW);
+  } else {
+    unsigned long now = millis();
+    if (now - lastRedLedBlinkTime >= 500) {
+      lastRedLedBlinkTime = now;
+      redLedState = !redLedState;
+      digitalWrite(STATUS_LED_PIN, redLedState ? LOW : HIGH);
+    }
+  }
+
   // Auto-capture and send to backend every 3 seconds
   unsigned long currentTime = millis();
   if (currentTime - lastCaptureTime >= CAPTURE_INTERVAL) {

@@ -31,9 +31,9 @@
 #include <ArduinoJson.h>
 
 // ========== CONFIGURATION - UPDATE THESE ==========
-const char* WIFI_SSID = "YOUR_WIFI_SSID";        // ⚠️ UPDATE THIS
-const char* WIFI_PASSWORD = "YOUR_WIFI_PASSWORD"; // ⚠️ UPDATE THIS
-const char* BACKEND_URL = "http://10.136.57.165:5000/api/forklift";  // Update if different
+const char* WIFI_SSID = "Me";        // ⚠️ UPDATE THIS
+const char* WIFI_PASSWORD = "noname101"; // ⚠️ UPDATE THIS
+const char* BACKEND_URL = "http://10.125.95.238:5000/api/forklift";  // Update if different
 
 // ESP32-CAM LED
 #define LED_BUILTIN 33

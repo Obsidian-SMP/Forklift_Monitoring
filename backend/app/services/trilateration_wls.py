@@ -122,15 +122,9 @@ class WLSTrilateration:
         p1, p2 = positions
         d1, d2 = distances
         
-        # Distance between gateways
-        gw_dist = math.sqrt((p2[0] - p1[0])**2 + (p2[1] - p1[1])**2)
-        
-        # Calculate position ratio along line
-        if d1 + d2 < gw_dist * 0.9:
-            # Signals too weak - estimate closer to midpoint
-            ratio = 0.5
-        else:
-            ratio = d1 / (d1 + d2) if (d1 + d2) > 0 else 0.5
+        # Place the estimate along the line using the inferred distance ratio.
+        total_distance = d1 + d2
+        ratio = d1 / total_distance if total_distance > 0 else 0.5
         
         # Interpolate position
         x = p1[0] + ratio * (p2[0] - p1[0])
