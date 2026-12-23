@@ -1,14 +1,17 @@
-# Inventory Management Update - Colored Box Tracking
+# Inventory Management Update - Object Type Tracking
 
 ## Overview
-Updated the Inventory Management system to track colored boxes (red, blue, black) with comprehensive statistics including time-based analytics.
+The Inventory Management system tracks red boxes, blue boxes, and bottles with
+comprehensive statistics including time-based analytics. The YOLO model's
+`black_box` class is normalized to Bottle at runtime and grouped with its
+`bottle` class; the model weights and stable existing IDs are unchanged.
 
 ## Changes Made
 
 ### 1. Backend Changes
 
 #### A. Database Model Updates (`backend/app/models/inventory.py`)
-- **Added `object_type` field** to `DetectedObject` model to store box color (black_box, blue_box, red_box)
+- **Added `object_type` field** to `DetectedObject` model to store object type (bottle, blue_box, red_box)
 - Updated `to_dict()` method to include `object_type` in API responses
 
 #### B. Database Migration (`backend/migrate_add_object_type.py`)
@@ -18,8 +21,8 @@ Updated the Inventory Management system to track colored boxes (red, blue, black
 #### C. API Updates (`backend/app/routes/inventory_routes.py`)
 
 **Updated `/api/inventory/warehouse-stats` endpoint:**
-- Now returns color-specific detection statistics
-- Returns warehouse stock levels by color
+- Now returns object-type detection statistics
+- Returns warehouse stock levels by object type
 - New response structure:
   ```json
   {
@@ -32,12 +35,12 @@ Updated the Inventory Management system to track colored boxes (red, blue, black
       "total_detected": 0,
       "red_boxes_detected": 0,
       "blue_boxes_detected": 0,
-      "black_boxes_detected": 0
+      "bottles_detected": 0
     },
     "warehouse_statistics": {
       "red_boxes_in_warehouse": 0,
       "blue_boxes_in_warehouse": 0,
-      "black_boxes_in_warehouse": 0,
+      "bottles_in_warehouse": 0,
       "total_in_warehouse": 0
     },
     "inventory": {
@@ -48,9 +51,9 @@ Updated the Inventory Management system to track colored boxes (red, blue, black
   ```
 
 **New `/api/inventory/general-statistics?period=day|month|year` endpoint:**
-- Returns time-based box movement statistics
+- Returns time-based object movement statistics
 - Supports three time periods: day, month, year
-- Shows entering/exiting boxes by color
+- Shows entering/exiting objects by type
 - Calculates percentages, averages, and net changes
 - Response structure:
   ```json
@@ -60,13 +63,13 @@ Updated the Inventory Management system to track colored boxes (red, blue, black
     "entering": {
       "red_boxes": 0,
       "blue_boxes": 0,
-      "black_boxes": 0,
+      "bottles": 0,
       "total": 0
     },
     "exiting": {
       "red_boxes": 0,
       "blue_boxes": 0,
-      "black_boxes": 0,
+      "bottles": 0,
       "total": 0
     },
     "statistics": {
@@ -81,15 +84,15 @@ Updated the Inventory Management system to track colored boxes (red, blue, black
   ```
 
 **Updated object detection endpoints:**
-- `/api/inventory/test-detect` now assigns random box colors for testing
+- `/api/inventory/test-detect` now assigns random object types for testing
 - `/api/inventory/detected-objects` POST now accepts `object_type` field
-- Automatically generates colored test images based on box type
+- Automatically generates test images based on object type
 
 ### 2. Frontend Changes (`frontend/src/pages/InventoryManagement.tsx`)
 
 #### A. Updated Top Summary Cards
-- **Boxes Entered** (green) - replacing "Objects In"
-- **Boxes Exited** (red) - replacing "Objects Out"
+- **Objects Entered** (green) - replacing "Objects In"
+- **Objects Exited** (red) - replacing "Objects Out"
 - **Stock in Warehouse** (blue) - replacing "Net Objects"
 
 #### B. New Statistics Tab Structure
@@ -98,22 +101,22 @@ Updated the Inventory Management system to track colored boxes (red, blue, black
 - Total detected objects count
 - Red boxes detected (red background)
 - Blue boxes detected (blue background)
-- Black boxes detected (dark background)
+- Bottles detected (amber background)
 
 **2. Warehouse Statistics Section:**
-- Total boxes in warehouse
-- Current stock by color:
+- Total objects in warehouse
+- Current stock by type:
   - Red boxes in warehouse
   - Blue boxes in warehouse
-  - Black boxes in warehouse
+  - Bottles in warehouse
 
 **3. General Statistics Section:**
 - **Time Period Toggle**: Switch between Per Day / Per Month / Per Year
-- **Boxes Entering Warehouse**:
-  - By color (red, blue, black)
+- **Objects Entering Warehouse**:
+  - By type (red box, blue box, bottle)
   - Total entering
-- **Boxes Exiting Warehouse**:
-  - By color (red, blue, black)
+- **Objects Exiting Warehouse**:
+  - By type (red box, blue box, bottle)
   - Total exiting
 - **Movement Analytics**:
   - Total movement
@@ -155,7 +158,7 @@ npm run build
 1. Navigate to Inventory Management page
 2. Go to "Detected Objects" tab
 3. Click "Manual Detect" or let auto-detection run
-4. Check that detected objects now show colored box images (red/blue/black)
+4. Check that detections show the red box, blue box, and bottle labels
 
 ### 2. Test Detection Statistics
 1. Go to "Statistics" tab
@@ -163,12 +166,12 @@ npm run build
    - Total Detected Objects
    - Red Boxes Detected
    - Blue Boxes Detected
-   - Black Boxes Detected
+   - Bottles Detected
 
 ### 3. Test Warehouse Statistics
 1. In the **Warehouse Statistics** section, verify:
-   - Total Boxes in Warehouse
-   - Red/Blue/Black boxes counts are shown
+   - Total Objects in Warehouse
+   - Red/Blue box and bottle counts are shown
    - Numbers match the actual detected objects with "detected" or "placed" status
 
 ### 4. Test General Statistics
@@ -204,16 +207,17 @@ curl -X POST http://10.136.57.165:5000/api/inventory/test-detect \
 
 | Endpoint | Method | Purpose |
 |----------|--------|---------|
-| `/api/inventory/warehouse-stats` | GET | Get overall statistics including color-based detection and warehouse stats |
-| `/api/inventory/general-statistics?period=day` | GET | Get time-based box movement statistics |
-| `/api/inventory/detected-objects` | GET | List all detected objects with their colors |
+| `/api/inventory/warehouse-stats` | GET | Get overall statistics by object type |
+| `/api/inventory/general-statistics?period=day` | GET | Get time-based object movement statistics |
+| `/api/inventory/detected-objects` | GET | List all detected objects and types |
 | `/api/inventory/detected-objects` | POST | Create new detected object (include `object_type` field) |
 | `/api/inventory/test-detect` | POST | Test detection endpoint (now with colored boxes) |
 
 ## Data Flow
 
 1. **Object Detection**:
-   - Camera/AI detects object → Classifies as red_box/blue_box/black_box
+   - Camera/AI detects object → Classifies as red_box/blue_box/bottle
+   - The legacy `black_box` model class is normalized to bottle
    - Saves to `DetectedObject` with `object_type` field
    - Status starts as "detected"
 
@@ -227,16 +231,16 @@ curl -X POST http://10.136.57.165:5000/api/inventory/test-detect \
    - Updates all sections automatically
    - Time period changes trigger immediate re-fetch of general statistics
 
-## Color Coding
+## Object Type Labels
 
 - **Red Boxes**: `red_box` - Red highlights in UI
 - **Blue Boxes**: `blue_box` - Blue highlights in UI
-- **Black Boxes**: `black_box` - Dark gray/black highlights in UI
+- **Bottles**: `bottle` - Amber highlights in UI
 
 ## Notes
 
-- Existing objects in database will have `object_type = NULL` until re-detected
-- The system automatically assigns random colors when using test-detect without specifying type
-- Real YOLO detection model should pass detected class (black_box/blue_box/red_box) to the API
+- Existing legacy Black Box records are migrated to Bottle labels while keeping their IDs stable
+- The system automatically assigns random object types when using test-detect without specifying type
+- The YOLO model's `black_box` output is normalized to Bottle before API/storage/display
 - Statistics auto-refresh every 5 seconds
 - General statistics calculations consider status for entering (detected, placed) vs exiting (dispatched, picked_up)

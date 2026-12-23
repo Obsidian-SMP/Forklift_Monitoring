@@ -1,29 +1,34 @@
 /**
  * DHT Sensor Display Component
- * Real-time temperature and humidity from GPIO pin 40
+ * Live warehouse temperature and humidity readings
  */
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { dhtService } from '@/services/api';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { AlertCircle, CheckCircle2 } from 'lucide-react';
+import { io } from 'socket.io-client';
 
 interface DHTReading {
   temperature: number | null;
   humidity: number | null;
-  timestamp: string;
+  timestamp: string | null;
   status?: string;
   source?: string;
   note?: string;
 }
 
-export function DHTSensorWidget() {
+interface DHTSensorWidgetProps {
+  onReading?: (reading: DHTReading) => void;
+}
+
+export function DHTSensorWidget({ onReading }: DHTSensorWidgetProps) {
   const [reading, setReading] = useState<DHTReading | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [autoRefresh, setAutoRefresh] = useState(true);
 
-  const fetchDHTData = async () => {
+  const fetchDHTData = useCallback(async () => {
     try {
       setError(null);
       const data = await dhtService.getDHTReading();
@@ -35,17 +40,44 @@ export function DHTSensorWidget() {
     } finally {
       setLoading(false);
     }
-  };
-
-  useEffect(() => {
-    fetchDHTData();
   }, []);
 
   useEffect(() => {
+    fetchDHTData();
+  }, [fetchDHTData]);
+
+  useEffect(() => {
     if (!autoRefresh) return;
-    const interval = setInterval(fetchDHTData, 3000); // Update every 3 seconds
-    return () => clearInterval(interval);
-  }, [autoRefresh]);
+
+    const apiUrl = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
+    const socketUrl = apiUrl.replace(/\/api\/?$/, '');
+    const socket = io(socketUrl, {
+      transports: ['websocket', 'polling'],
+    });
+
+    socket.on('connect', () => {
+      socket.emit('subscribe_environment', () => {
+        fetchDHTData();
+      });
+    });
+
+    socket.on('warehouse_sensor', (reading: DHTReading) => {
+      if (typeof reading?.temperature !== 'number' || typeof reading?.humidity !== 'number') return;
+      const liveReading = { ...reading, status: 'success' };
+      setReading(liveReading);
+      onReading?.(liveReading);
+      setError(null);
+      setLoading(false);
+    });
+
+    socket.on('connect_error', (error) => {
+      console.error('Environment live update connection failed:', error);
+    });
+
+    return () => {
+      socket.disconnect();
+    };
+  }, [autoRefresh, fetchDHTData, onReading]);
 
   // Temperature color coding
   const getTempColor = (temp: number) => {
@@ -133,7 +165,7 @@ export function DHTSensorWidget() {
       
       <CardHeader className="pb-4">
         <div className="flex items-center justify-between">
-          <CardTitle className="text-lg text-cyan-600 dark:text-cyan-300 font-semibold">🌡️ Environment (GPIO Pin 40)</CardTitle>
+          <CardTitle className="text-lg text-cyan-600 dark:text-cyan-300 font-semibold">🌡️ Warehouse Environment</CardTitle>
           <button
             onClick={() => setAutoRefresh(!autoRefresh)}
             className={`px-3 py-1 text-xs rounded font-medium transition-colors ${
@@ -246,7 +278,17 @@ export function DHTSensorWidget() {
             {/* Status Footer */}
             <div className="pt-4 border-t border-border">
               <div className="flex items-center justify-between text-xs text-muted-foreground">
-                <span>Last updated: {new Date(reading.timestamp.endsWith('Z') ? reading.timestamp : reading.timestamp + 'Z').toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true })} IST</span>
+                <span>
+                  Last updated: {reading.timestamp
+                    ? new Date(reading.timestamp).toLocaleTimeString('en-IN', {
+                        timeZone: 'Asia/Kolkata',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                        second: '2-digit',
+                        hour12: true,
+                      })
+                    : '--'} IST
+                </span>
                 <span className="flex items-center gap-1">
                   <CheckCircle2 className="w-3 h-3 text-green-500" />
                   Connected

@@ -14,7 +14,15 @@ import { Badge } from '@/components/ui/badge';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { AlertCircle, Wifi, MapPin, Zap, Activity, Plus, RefreshCw, Trash2, Pencil, X } from 'lucide-react';
 import apiService from '@/services/api';
+import type { GatewayCalibration } from '@/services/api';
+import { usePositioningActivation } from '@/hooks/usePositioningActivation';
 import { io } from 'socket.io-client';
+
+interface CalibrationSample {
+  distance_m: number;
+  rssi_dbm: number;
+  reading_count: number;
+}
 
 // Convert UTC timestamp to Indian Standard Time (IST - UTC+5:30)
 function convertToIST(timestamp: string | number | Date): string {
@@ -40,7 +48,16 @@ function convertToIST(timestamp: string | number | Date): string {
   }
 }
 
+function getTimestampMs(timestamp: string): number {
+  const utcTimestamp = /(?:Z|[+-]\d{2}:\d{2})$/i.test(timestamp)
+    ? timestamp
+    : `${timestamp}Z`;
+  return Date.parse(utcTimestamp);
+}
+
 export default function RSSIMonitoring() {
+  usePositioningActivation();
+
   const [gateways, setGateways] = useState<any[]>([]);
   const [rssiHistory, setRSSIHistory] = useState<any[]>([]);
   const [position, setPosition] = useState<any>(null);
@@ -63,6 +80,13 @@ export default function RSSIMonitoring() {
   const [gatewaySubmitting, setGatewaySubmitting] = useState(false);
   const [gatewaySuccess, setGatewaySuccess] = useState<string | null>(null);
   const [gatewayError, setGatewayError] = useState<string | null>(null);
+  const [calibrationGatewayId, setCalibrationGatewayId] = useState('');
+  const [calibrationDistance, setCalibrationDistance] = useState('');
+  const [calibrationSamples, setCalibrationSamples] = useState<CalibrationSample[]>([]);
+  const [savedCalibration, setSavedCalibration] = useState<GatewayCalibration | null>(null);
+  const [calibrationBusy, setCalibrationBusy] = useState(false);
+  const [calibrationMessage, setCalibrationMessage] = useState<string | null>(null);
+  const [calibrationError, setCalibrationError] = useState<string | null>(null);
 
   // Fetch all monitoring data
   const fetchData = async () => {
@@ -79,7 +103,9 @@ export default function RSSIMonitoring() {
       const [gatewaysRes, historyRes, positionRes] = results;
 
       if (gatewaysRes.status === 'fulfilled') {
-        setGateways(gatewaysRes.value.gateways || []);
+        const gatewayList = gatewaysRes.value.gateways || [];
+        setGateways(gatewayList);
+        setCalibrationGatewayId((current) => current || gatewayList[0]?.gateway_id || '');
       }
       if (historyRes.status === 'fulfilled') {
         setRSSIHistory(historyRes.value.readings || []);
@@ -99,6 +125,29 @@ export default function RSSIMonitoring() {
   useEffect(() => {
     fetchData();
   }, []);
+
+  useEffect(() => {
+    if (!calibrationGatewayId) {
+      setSavedCalibration(null);
+      return;
+    }
+
+    let cancelled = false;
+    setCalibrationError(null);
+    apiService.getGatewayCalibration(calibrationGatewayId)
+      .then((response) => {
+        if (!cancelled) setSavedCalibration(response.calibration);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setCalibrationError(err instanceof Error ? err.message : 'Failed to load calibration');
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [calibrationGatewayId]);
 
   // Receive the exact RSSI value accepted by the backend without waiting for polling.
   useEffect(() => {
@@ -146,6 +195,72 @@ export default function RSSIMonitoring() {
 
     const readings = rssiHistory.filter((r) => r.gateway_id === gatewayId);
     return readings.length > 0 ? readings[0].rssi : null;
+  };
+
+  const handleCaptureCalibrationSample = () => {
+    const distance = Number(calibrationDistance);
+    if (!calibrationGatewayId || !Number.isFinite(distance) || distance <= 0) {
+      setCalibrationError('Select a gateway and enter a valid known distance.');
+      return;
+    }
+
+    const cutoff = Date.now() - 10000;
+    const recentValues = rssiHistory
+      .filter((reading) => reading.gateway_id === calibrationGatewayId)
+      .filter((reading) => {
+        const timestamp = getTimestampMs(reading.timestamp);
+        return Number.isFinite(timestamp) && timestamp >= cutoff && timestamp <= Date.now();
+      })
+      .map((reading) => Number(reading.rssi))
+      .filter((rssi) => Number.isFinite(rssi) && rssi >= -120 && rssi <= 0)
+      .sort((a, b) => a - b);
+
+    if (recentValues.length < 3) {
+      setCalibrationError('Need at least 3 fresh readings from this gateway. Wait for live RSSI data, then capture again.');
+      return;
+    }
+
+    const middle = Math.floor(recentValues.length / 2);
+    const median = recentValues.length % 2
+      ? recentValues[middle]
+      : (recentValues[middle - 1] + recentValues[middle]) / 2;
+
+    setCalibrationSamples((current) => [
+      ...current,
+      {
+        distance_m: distance,
+        rssi_dbm: Number(median.toFixed(1)),
+        reading_count: recentValues.length,
+      },
+    ]);
+    setCalibrationError(null);
+    setCalibrationMessage(`Captured ${recentValues.length} recent readings at ${distance} m (median ${median.toFixed(1)} dBm).`);
+  };
+
+  const handleSaveCalibration = async () => {
+    const distinctDistances = new Set(calibrationSamples.map((sample) => sample.distance_m));
+    if (calibrationSamples.length < 3 || distinctDistances.size < 3) {
+      setCalibrationError('Capture samples at 3 or more distinct known distances before fitting.');
+      return;
+    }
+
+    try {
+      setCalibrationBusy(true);
+      setCalibrationError(null);
+      setCalibrationMessage(null);
+      const response = await apiService.saveGatewayCalibration(
+        calibrationGatewayId,
+        calibrationSamples.map(({ distance_m, rssi_dbm }) => ({ distance_m, rssi_dbm }))
+      );
+      setSavedCalibration(response.calibration);
+      setCalibrationMessage(
+        `Calibration saved. Fit error: ${response.calibration.rmse.toFixed(2)} dB. Positioning will use the new values.`
+      );
+    } catch (err) {
+      setCalibrationError(err instanceof Error ? err.message : 'Failed to save calibration');
+    } finally {
+      setCalibrationBusy(false);
+    }
   };
 
   // Get RSSI signal strength indicator
@@ -455,6 +570,130 @@ export default function RSSIMonitoring() {
             </div>
           )}
         </div>
+
+        {/* Per-gateway RSSI calibration */}
+        <section className="bg-card border border-border rounded-lg p-6 shadow-lg mb-8">
+          <div className="mb-5">
+            <h2 className="text-2xl font-bold text-foreground">📐 RSSI Calibration</h2>
+            <p className="text-sm text-muted-foreground mt-1">
+              Place the forklift beacon at measured distances from one gateway, capture live RSSI samples, then fit and save that gateway's distance model.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+            <div>
+              <label className="block text-sm font-medium text-foreground mb-1">Gateway</label>
+              <select
+                value={calibrationGatewayId}
+                onChange={(event) => {
+                  setCalibrationGatewayId(event.target.value);
+                  setCalibrationSamples([]);
+                  setCalibrationMessage(null);
+                  setCalibrationError(null);
+                }}
+                className="w-full px-3 py-2 bg-background text-foreground rounded-lg border border-border"
+                disabled={calibrationBusy}
+              >
+                {gateways.map((gateway) => (
+                  <option key={gateway.gateway_id} value={gateway.gateway_id}>
+                    {gateway.name} ({gateway.gateway_id})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-foreground mb-1">Known distance from gateway (m)</label>
+              <div className="flex gap-2">
+                <input
+                  type="number"
+                  min="0.1"
+                  max="100"
+                  step="0.1"
+                  value={calibrationDistance}
+                  onChange={(event) => setCalibrationDistance(event.target.value)}
+                  placeholder="e.g. 2.0"
+                  className="min-w-0 flex-1 px-3 py-2 bg-background text-foreground rounded-lg border border-border"
+                  disabled={calibrationBusy}
+                />
+                <button
+                  type="button"
+                  onClick={handleCaptureCalibrationSample}
+                  disabled={calibrationBusy || !calibrationGatewayId}
+                  className="px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:bg-muted text-white rounded-lg font-medium"
+                >
+                  Capture sample
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <p className="text-xs text-muted-foreground mb-4">
+            Keep the beacon still at each measured distance and capture at least 3 distinct distances. Each capture uses the median of at least 3 live readings from the last 10 seconds. Keep gateway height and beacon orientation consistent.
+          </p>
+
+          {calibrationError && (
+            <div className="p-3 bg-red-500/10 border border-red-500/30 rounded-lg mb-3 text-red-600 dark:text-red-400 text-sm">
+              {calibrationError}
+            </div>
+          )}
+          {calibrationMessage && (
+            <div className="p-3 bg-green-500/10 border border-green-500/30 rounded-lg mb-3 text-green-700 dark:text-green-400 text-sm">
+              {calibrationMessage}
+            </div>
+          )}
+
+          {savedCalibration && (
+            <div className="p-3 bg-muted/50 rounded-lg mb-4 text-sm text-foreground">
+              Active saved values: P₀ {savedCalibration.tx_power.toFixed(2)} dBm, path-loss n {savedCalibration.path_loss_n.toFixed(3)}, fit RMSE {savedCalibration.rmse.toFixed(2)} dB ({savedCalibration.sample_count} samples).
+            </div>
+          )}
+          {!savedCalibration && calibrationGatewayId && !calibrationError && (
+            <div className="text-sm text-muted-foreground mb-4">No saved calibration for this gateway; backend defaults are currently used.</div>
+          )}
+
+          {calibrationSamples.length > 0 && (
+            <div className="overflow-x-auto mb-4">
+              <table className="w-full text-sm">
+                <thead className="border-b border-border text-muted-foreground">
+                  <tr>
+                    <th className="text-left py-2 px-3">Known distance</th>
+                    <th className="text-left py-2 px-3">Median RSSI</th>
+                    <th className="text-left py-2 px-3">Readings</th>
+                    <th className="text-right py-2 px-3">Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {calibrationSamples.map((sample, index) => (
+                    <tr key={`${sample.distance_m}-${index}`} className="border-b border-border">
+                      <td className="py-2 px-3">{sample.distance_m.toFixed(2)} m</td>
+                      <td className="py-2 px-3">{sample.rssi_dbm.toFixed(1)} dBm</td>
+                      <td className="py-2 px-3">{sample.reading_count}</td>
+                      <td className="py-2 px-3 text-right">
+                        <button
+                          type="button"
+                          onClick={() => setCalibrationSamples((current) => current.filter((_, rowIndex) => rowIndex !== index))}
+                          className="text-red-600 dark:text-red-400 hover:underline"
+                          disabled={calibrationBusy}
+                        >
+                          Remove
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={handleSaveCalibration}
+            disabled={calibrationBusy || calibrationSamples.length < 3 || new Set(calibrationSamples.map((sample) => sample.distance_m)).size < 3}
+            className="px-4 py-2 bg-green-600 hover:bg-green-700 disabled:bg-muted disabled:text-muted-foreground text-white rounded-lg font-medium"
+          >
+            {calibrationBusy ? 'Fitting and saving...' : 'Fit and apply calibration'}
+          </button>
+        </section>
 
         {/* RSSI History */}
         <div className="bg-card border border-border rounded-lg p-6 shadow-lg">

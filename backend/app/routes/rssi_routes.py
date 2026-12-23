@@ -6,12 +6,122 @@ Enhanced with new positioning engine (WLS + EKF)
 
 from flask import Blueprint, jsonify, request
 from datetime import datetime, timedelta
-from app.models import BLERSSIData, WiFiGateway
-from app.services.positioning_engine import get_positioning_engine
+import logging
+import math
+from app.models import BLERSSIData, GatewayRSSICalibration, WiFiGateway
+from app.services.positioning_engine import (
+    activate_positioning_client,
+    deactivate_positioning_client,
+    get_positioning_engine,
+)
 from app import socketio
 from app.gateway_config import GATEWAYS
 
 rssi_bp = Blueprint('rssi', __name__)
+logger = logging.getLogger(__name__)
+
+
+@rssi_bp.route('/gateways/<gateway_id>/calibration', methods=['GET'])
+def get_gateway_calibration(gateway_id):
+    try:
+        gateway = WiFiGateway.get_or_none(WiFiGateway.gateway_id == gateway_id)
+        if gateway is None:
+            return jsonify({'error': 'Gateway not found'}), 404
+
+        calibration = GatewayRSSICalibration.get_or_none(
+            GatewayRSSICalibration.gateway_id == gateway_id
+        )
+        return jsonify({
+            'gateway_id': gateway_id,
+            'calibration': calibration.to_dict() if calibration else None
+        }), 200
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
+@rssi_bp.route('/gateways/<gateway_id>/calibration', methods=['POST'])
+def save_gateway_calibration(gateway_id):
+    try:
+        gateway = WiFiGateway.get_or_none(WiFiGateway.gateway_id == gateway_id)
+        if gateway is None:
+            return jsonify({'error': 'Gateway not found'}), 404
+
+        data = request.get_json(silent=True) or {}
+        samples = data.get('samples')
+        if not isinstance(samples, list) or len(samples) < 3:
+            return jsonify({'error': 'Provide at least 3 calibration samples'}), 400
+
+        points = []
+        for sample in samples:
+            if not isinstance(sample, dict):
+                return jsonify({'error': 'Each sample must include distance_m and rssi_dbm'}), 400
+            try:
+                distance = float(sample.get('distance_m'))
+                rssi = float(sample.get('rssi_dbm'))
+            except (TypeError, ValueError):
+                return jsonify({'error': 'Sample distances and RSSI values must be numeric'}), 400
+
+            if not (0 < distance <= 100) or not (-120 <= rssi <= 0):
+                return jsonify({'error': 'Distances must be 0-100m and RSSI must be -120 to 0 dBm'}), 400
+            points.append((distance, rssi))
+
+        if len({round(distance, 6) for distance, _ in points}) < 3:
+            return jsonify({'error': 'Samples must include at least 3 distinct distances'}), 400
+
+        log_distances = [math.log10(distance) for distance, _ in points]
+        mean_log_distance = sum(log_distances) / len(points)
+        mean_rssi = sum(rssi for _, rssi in points) / len(points)
+        denominator = sum((value - mean_log_distance) ** 2 for value in log_distances)
+        if denominator <= 1e-12:
+            return jsonify({'error': 'Calibration distances are too similar to fit'}), 400
+
+        slope = sum(
+            (log_distance - mean_log_distance) * (rssi - mean_rssi)
+            for log_distance, (_, rssi) in zip(log_distances, points)
+        ) / denominator
+        tx_power = mean_rssi - slope * mean_log_distance
+        path_loss_n = -slope / 10.0
+        if not (-120 <= tx_power <= 0) or not (0.5 <= path_loss_n <= 6.0):
+            return jsonify({
+                'error': 'Fitted values are outside expected ranges; check the measured distances and RSSI samples'
+            }), 400
+
+        rmse = (
+            sum(
+                (rssi - (tx_power - 10.0 * path_loss_n * log_distance)) ** 2
+                for log_distance, (_, rssi) in zip(log_distances, points)
+            ) / len(points)
+        ) ** 0.5
+
+        calibration = GatewayRSSICalibration.get_or_none(
+            GatewayRSSICalibration.gateway_id == gateway_id
+        )
+        if calibration is None:
+            calibration = GatewayRSSICalibration.create(
+                gateway_id=gateway_id,
+                tx_power=tx_power,
+                path_loss_n=path_loss_n,
+                rmse=rmse,
+                sample_count=len(points),
+                updated_at=datetime.utcnow()
+            )
+        else:
+            calibration.tx_power = tx_power
+            calibration.path_loss_n = path_loss_n
+            calibration.rmse = rmse
+            calibration.sample_count = len(points)
+            calibration.updated_at = datetime.utcnow()
+            calibration.save()
+
+        engine = get_positioning_engine()
+        engine.last_gateway_update = None
+
+        return jsonify({
+            'status': 'success',
+            'calibration': calibration.to_dict()
+        }), 200
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
 
 
 @rssi_bp.route('/setup', methods=['GET'])
@@ -62,6 +172,7 @@ def receive_rssi():
         "forklift_id": "forklift_001"  # Default if not provided
     }
     """
+    gateway_id = None
     try:
         data = request.get_json()
         
@@ -96,7 +207,12 @@ def receive_rssi():
                 engine = get_positioning_engine()
                 engine.add_rssi_sample(gateway_id, rssi, datetime.utcnow())
                 
-                print(f"📡 RSSI received: {gateway_id} → {forklift_id}: {rssi} dBm")
+                logger.debug(
+                    "RSSI accepted gateway_id=%s forklift_id=%s rssi_dbm=%d",
+                    gateway_id,
+                    forklift_id,
+                    rssi
+                )
                 socketio.emit('rssi_update', {
                     'reading': ble_reading.to_dict()
                 }, namespace='/')
@@ -107,9 +223,11 @@ def receive_rssi():
                     retry_delay *= 2  # Exponential backoff
                     continue
                 else:
-                    import traceback
-                    print(f"❌ Database error storing RSSI after {attempt+1} attempts: {db_error}")
-                    traceback.print_exc()
+                    logger.exception(
+                        "RSSI persistence failed gateway_id=%s attempt=%d",
+                        gateway_id,
+                        attempt + 1
+                    )
                     return jsonify({'error': f'Failed to store RSSI: {str(db_error)}'}), 500
         
         # Update gateway last_seen timestamp (don't create duplicates if gateway already exists)
@@ -124,7 +242,6 @@ def receive_rssi():
                 gateway.last_seen = datetime.utcnow()
                 gateway.is_active = 'true'
                 gateway.save()
-                print(f"📍 Updated existing gateway: {gateway.gateway_id} (last_seen updated)")
             else:
                 # Gateway doesn't exist - create with default position (0,0)
                 # This should only happen when Android app connects for the first time
@@ -137,23 +254,23 @@ def receive_rssi():
                     is_active='true',
                     last_seen=datetime.utcnow()
                 )
-                print(f"📍 New gateway auto-created: {gateway_id} at (0, 0) - Please set position via RSSI Monitor page")
+                logger.info(
+                    "Auto-created gateway gateway_id=%s location=(0,0); configure its surveyed position",
+                    gateway_id
+                )
         except Exception as gw_error:
-            print(f"⚠️ Gateway update failed (non-critical): {gw_error}")
+            logger.warning(
+                "Gateway heartbeat update failed gateway_id=%s error=%s",
+                gateway_id,
+                gw_error
+            )
         
         # Get latest position from positioning engine (non-blocking)
         try:
             engine = get_positioning_engine()
             position = engine.get_latest_position()
-            
-            if position:
-                gw_count = position.get('gateway_count', 0)
-                accuracy = position.get('accuracy', 0)
-                print(f"✅ Position: ({position.get('x', 0):.2f}, {position.get('y', 0):.2f}) | {gw_count} GW | {accuracy:.2f}m accuracy")
-            else:
-                print(f"⚠️ Position not yet calculated (engine starting up)")
         except Exception as pos_error:
-            print(f"⚠️ Position retrieval error: {pos_error}")
+            logger.warning("Latest position lookup failed: %s", pos_error)
             position = None
         
         # Return response with optional position data
@@ -168,8 +285,7 @@ def receive_rssi():
         }), 201
     
     except Exception as e:
-        import traceback
-        traceback.print_exc()
+        logger.exception("RSSI request failed gateway_id=%s", gateway_id)
         return jsonify({'error': f'Server error: {str(e)}'}), 500
 
 
@@ -347,6 +463,31 @@ def get_latest_position():
         return jsonify({'error': str(e)}), 500
 
 
+@rssi_bp.route('/positioning/session', methods=['POST', 'DELETE'])
+def positioning_session():
+    """Keep position calculations active only while a tracking page is open."""
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify({'error': 'A JSON object is required'}), 400
+
+    client_id = data.get('client_id')
+    if not isinstance(client_id, str) or not client_id.strip() or len(client_id) > 128:
+        return jsonify({'error': 'A valid client_id is required'}), 400
+
+    if request.method == 'POST':
+        active_clients = activate_positioning_client(client_id)
+        return jsonify({
+            'status': 'active',
+            'active_clients': active_clients
+        }), 200
+
+    active_clients = deactivate_positioning_client(client_id)
+    return jsonify({
+        'status': 'inactive',
+        'active_clients': active_clients
+    }), 200
+
+
 @rssi_bp.route('/position/calculate', methods=['POST'])
 def calculate_position_now():
     """
@@ -359,6 +500,11 @@ def calculate_position_now():
     """
     try:
         engine = get_positioning_engine()
+        if not engine.running:
+            return jsonify({
+                'status': 'inactive',
+                'message': 'Open RSSI Monitor or Path Tracking to enable positioning'
+            }), 409
         position = engine._calculate_position()
         
         if position:

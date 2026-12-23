@@ -13,6 +13,8 @@ from app.services.trilateration_wls import WLSTrilateration
 from app.services.ekf_filter import ExtendedKalmanFilter
 from app.models import WiFiGateway
 
+POSITIONING_CLIENT_TIMEOUT_SECONDS = 60.0
+
 
 class PositioningEngine:
     """
@@ -62,6 +64,8 @@ class PositioningEngine:
         self.running = False
         self.thread = None
         self.lock = threading.Lock()
+        self._activity_lock = threading.Lock()
+        self._active_clients = {}
         
         # Statistics
         self.stats = {
@@ -72,22 +76,40 @@ class PositioningEngine:
             'last_calculation_time': None
         }
     
-    def start(self):
-        """Start background positioning thread"""
-        if self.running:
-            return
-        
-        self.running = True
-        self.thread = threading.Thread(target=self._positioning_loop, daemon=True)
-        self.thread.start()
-        print(f"✅ Positioning engine started (update interval: {self.update_interval}s)")
-    
-    def stop(self):
-        """Stop background positioning thread"""
-        self.running = False
-        if self.thread:
-            self.thread.join(timeout=2.0)
-        print("⏹️  Positioning engine stopped")
+    def activate_client(self, client_id: str) -> int:
+        """Register or refresh a page lease and start calculations if needed."""
+        with self._activity_lock:
+            self._active_clients[client_id] = time.monotonic()
+            if not self.running:
+                self.running = True
+                self.thread = threading.Thread(
+                    target=self._positioning_loop,
+                    daemon=True
+                )
+                self.thread.start()
+            return len(self._active_clients)
+
+    def deactivate_client(self, client_id: str) -> int:
+        """Release a page lease; the loop exits when no leases remain."""
+        with self._activity_lock:
+            self._active_clients.pop(client_id, None)
+            return len(self._active_clients)
+
+    def _has_active_clients(self) -> bool:
+        now = time.monotonic()
+        with self._activity_lock:
+            expired_clients = [
+                client_id
+                for client_id, last_seen in self._active_clients.items()
+                if now - last_seen > POSITIONING_CLIENT_TIMEOUT_SECONDS
+            ]
+            for client_id in expired_clients:
+                self._active_clients.pop(client_id, None)
+
+            if not self._active_clients:
+                self.running = False
+                return False
+            return True
     
     def add_rssi_sample(self, gateway_id: str, rssi: float, timestamp=None):
         """
@@ -114,19 +136,26 @@ class PositioningEngine:
         """Update gateway positions and calibration from database and gateway_config"""
         try:
             from app.gateway_config import get_gateway_params
+            from app.models import GatewayRSSICalibration
             gateways = WiFiGateway.select().where(WiFiGateway.is_active == 'true')
+            calibrations = {
+                calibration.gateway_id: calibration
+                for calibration in GatewayRSSICalibration.select()
+            }
             
             self.gateway_cache = {}
             for gw in gateways:
                 params = get_gateway_params(gw.gateway_id)
+                calibration = calibrations.get(gw.gateway_id)
                 self.gateway_cache[gw.gateway_id] = {
                     'name': gw.name,
                     'position': (gw.location_x, gw.location_y, gw.location_z),
                     'x': gw.location_x,
                     'y': gw.location_y,
                     'z': gw.location_z,
-                    'tx_power': params.get('tx_power'),
-                    'n_los': params.get('n_los')
+                    'tx_power': calibration.tx_power if calibration else params.get('tx_power'),
+                    'n_los': calibration.path_loss_n if calibration else params.get('n_los'),
+                    'n_nlos': calibration.path_loss_n if calibration else params.get('n_nlos')
                 }
             
             self.last_gateway_update = datetime.utcnow()
@@ -136,9 +165,7 @@ class PositioningEngine:
     
     def _positioning_loop(self):
         """Main positioning loop (runs in background thread)"""
-        print("🔄 Positioning loop started")
-        
-        while self.running:
+        while self._has_active_clients():
             try:
                 start_time = time.time()
                 
@@ -176,7 +203,7 @@ class PositioningEngine:
                 time.sleep(sleep_time)
                 
             except Exception as e:
-                print(f"❌ Error in positioning loop: {e}")
+                print(f"Positioning loop error: {e}")
                 import traceback
                 traceback.print_exc()
                 time.sleep(1.0)  # Prevent rapid failure loop
@@ -218,15 +245,28 @@ class PositioningEngine:
                     gateway_ids.append(gw_id)
                     gateway_params.append({
                         'tx_power': gw_info.get('tx_power'),
-                        'n_los': gw_info.get('n_los')
+                        'n_los': gw_info.get('n_los'),
+                        'n_nlos': gw_info.get('n_nlos')
                     })
             
             if len(gateway_positions) < 2:
                 return None
             
-            # Step 3: WLS Trilateration with per-gateway parameters
+            # Use the predicted filter state to resolve sparse-grid ambiguity.
+            prior_state = self.ekf.get_state()
+            prior_position = None
+            if prior_state:
+                prior_position = (
+                    prior_state['px'] + prior_state['vx'] * self.update_interval,
+                    prior_state['py'] + prior_state['vy'] * self.update_interval
+                )
+
+            # Step 3: Robust triplet or sparse grid solver with per-gateway parameters
             trilateration_result = self.trilateration.calculate_position(
-                gateway_positions, rssi_values, gateway_params=gateway_params
+                gateway_positions,
+                rssi_values,
+                gateway_params=gateway_params,
+                prior_position=prior_position
             )
             
             if not trilateration_result:
@@ -274,6 +314,7 @@ class PositioningEngine:
                 'speed': ekf_state['speed'],
                 'accuracy': trilateration_result['accuracy'],
                 'confidence': self.ekf.get_confidence(),
+                'measurement_accepted': self.ekf.last_measurement_accepted,
                 'gateway_count': trilateration_result['gateway_count'],
                 'method': trilateration_result['method'],
                 'timestamp': datetime.utcnow().isoformat() + 'Z',
@@ -306,15 +347,13 @@ def get_positioning_engine() -> PositioningEngine:
     return _positioning_engine
 
 
-def start_positioning_engine():
-    """Start the global positioning engine"""
+def activate_positioning_client(client_id: str) -> int:
+    """Activate the global engine for a page client."""
     engine = get_positioning_engine()
-    if not engine.running:
-        engine.start()
+    return engine.activate_client(client_id)
 
 
-def stop_positioning_engine():
-    """Stop the global positioning engine"""
+def deactivate_positioning_client(client_id: str) -> int:
+    """Release a page client's global engine lease."""
     engine = get_positioning_engine()
-    if engine.running:
-        engine.stop()
+    return engine.deactivate_client(client_id)

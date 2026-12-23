@@ -9,10 +9,21 @@ import cv2
 from io import BytesIO
 from PIL import Image
 import math
+from peewee import fn
 
 from app.models import Inventory, InventoryTransaction, DetectedObject, WarehouseEntry
+from app.utils.object_types import (
+    BOTTLE_OBJECT_TYPES,
+    normalize_object_type,
+)
 
 inventory_bp = Blueprint('inventory', __name__)
+
+
+def _object_type_filter(object_type):
+    if object_type == 'bottle':
+        return fn.LOWER(DetectedObject.object_type).in_(BOTTLE_OBJECT_TYPES)
+    return DetectedObject.object_type == object_type
 
 
 def get_gateways():
@@ -354,7 +365,7 @@ def create_detected_object():
         
         detected_obj = DetectedObject.create(
             object_id=object_id,
-            object_type=data.get('object_type'),  # black_box, blue_box, red_box
+            object_type=normalize_object_type(data.get('object_type')),
             forklift_id=data.get('forklift_id'),
             camera_id=data.get('camera_id'),
             photo_url=data.get('photo_url'),
@@ -473,8 +484,10 @@ def test_detect():
         position_y = data.get('position', {}).get('y', 0)
         
         # Randomly select a box type for testing
-        box_types = ['red_box', 'blue_box', 'black_box']
-        object_type = data.get('object_type', random.choice(box_types))
+        box_types = ['red_box', 'blue_box', 'bottle']
+        object_type = normalize_object_type(
+            data.get('object_type', random.choice(box_types))
+        )
         
         # Check if this is an existing object or a new one
         existing_obj = find_existing_object(position_x, position_y, 0.95)
@@ -487,8 +500,10 @@ def test_detect():
             box_color = (50, 50, 200)  # BGR: red
         elif object_type == 'blue_box':
             box_color = (200, 50, 50)  # BGR: blue
-        else:  # black_box
-            box_color = (50, 50, 50)   # BGR: dark gray/black
+        elif object_type == 'bottle':
+            box_color = (80, 130, 180)  # BGR: amber
+        else:
+            box_color = (128, 128, 128)
         
         cv2.rectangle(test_img, (100, 100), (400, 300), box_color, -1)
         cv2.putText(test_img, f'{object_type.replace("_", " ").title()}', (150, 200), 
@@ -580,9 +595,16 @@ def update_detected_object(object_id):
                     # Create new inventory item from detected object
                     try:
                         # Generate item name based on object type
-                        object_type = obj.object_type if obj.object_type else 'unknown'
-                        item_name = f"{object_type.replace('_', ' ').title()}"
-                        category = object_type.replace('_box', '').title() if '_box' in object_type else 'General'
+                        object_type = normalize_object_type(
+                            obj.object_type if obj.object_type else 'unknown'
+                        )
+                        item_name = object_type.replace('_', ' ').title()
+                        category = (
+                            'Bottle' if object_type == 'bottle'
+                            else object_type.replace('_box', '').title()
+                            if '_box' in object_type
+                            else 'General'
+                        )
                         
                         # Create inventory item
                         inventory_item = Inventory.create(
@@ -590,7 +612,7 @@ def update_detected_object(object_id):
                             item_name=item_name,
                             category=category,
                             quantity=1,
-                            unit='box',
+                            unit='bottle' if object_type == 'bottle' else 'box',
                             zone='auto-detected',
                             status='in_stock',
                             image_url=obj.photo_url,
@@ -775,8 +797,8 @@ def get_warehouse_stats():
             DetectedObject.object_type == 'blue_box'
         ).count()
         
-        black_boxes_detected = DetectedObject.select().where(
-            DetectedObject.object_type == 'black_box'
+        bottles_detected = DetectedObject.select().where(
+            _object_type_filter('bottle')
         ).count()
         
         # === WAREHOUSE STATISTICS (Current Stock) ===
@@ -793,8 +815,8 @@ def get_warehouse_stats():
             (DetectedObject.status.in_(warehouse_statuses))
         ).count()
         
-        black_boxes_in_warehouse = DetectedObject.select().where(
-            (DetectedObject.object_type == 'black_box') &
+        bottles_in_warehouse = DetectedObject.select().where(
+            _object_type_filter('bottle') &
             (DetectedObject.status.in_(warehouse_statuses))
         ).count()
         
@@ -816,13 +838,17 @@ def get_warehouse_stats():
                 'total_detected': total_detected,
                 'red_boxes_detected': red_boxes_detected,
                 'blue_boxes_detected': blue_boxes_detected,
-                'black_boxes_detected': black_boxes_detected
+                'bottles_detected': bottles_detected
             },
             'warehouse_statistics': {
                 'red_boxes_in_warehouse': red_boxes_in_warehouse,
                 'blue_boxes_in_warehouse': blue_boxes_in_warehouse,
-                'black_boxes_in_warehouse': black_boxes_in_warehouse,
-                'total_in_warehouse': red_boxes_in_warehouse + blue_boxes_in_warehouse + black_boxes_in_warehouse
+                'bottles_in_warehouse': bottles_in_warehouse,
+                'total_in_warehouse': (
+                    red_boxes_in_warehouse
+                    + blue_boxes_in_warehouse
+                    + bottles_in_warehouse
+                )
             },
             'inventory': {
                 'total_items': total_inventory_items,
@@ -856,7 +882,7 @@ def get_general_statistics():
         # Helper function to count boxes by color and status in time period
         def count_boxes_by_color_status(box_color, status_list, start_time):
             return DetectedObject.select().where(
-                (DetectedObject.object_type == box_color) &
+                _object_type_filter(box_color) &
                 (DetectedObject.status.in_(status_list)) &
                 (DetectedObject.detection_timestamp >= start_time)
             ).count()
@@ -865,17 +891,17 @@ def get_general_statistics():
         entering_statuses = ['detected', 'placed']
         red_entering = count_boxes_by_color_status('red_box', entering_statuses, start_time)
         blue_entering = count_boxes_by_color_status('blue_box', entering_statuses, start_time)
-        black_entering = count_boxes_by_color_status('black_box', entering_statuses, start_time)
+        bottles_entering = count_boxes_by_color_status('bottle', entering_statuses, start_time)
         
         # Count exiting boxes (dispatched, picked_up)
         exiting_statuses = ['dispatched', 'picked_up']
         red_exiting = count_boxes_by_color_status('red_box', exiting_statuses, start_time)
         blue_exiting = count_boxes_by_color_status('blue_box', exiting_statuses, start_time)
-        black_exiting = count_boxes_by_color_status('black_box', exiting_statuses, start_time)
+        bottles_exiting = count_boxes_by_color_status('bottle', exiting_statuses, start_time)
         
         # Calculate totals
-        total_entering = red_entering + blue_entering + black_entering
-        total_exiting = red_exiting + blue_exiting + black_exiting
+        total_entering = red_entering + blue_entering + bottles_entering
+        total_exiting = red_exiting + blue_exiting + bottles_exiting
         total_movement = total_entering + total_exiting
         
         # Calculate averages and percentages
@@ -914,13 +940,13 @@ def get_general_statistics():
             'entering': {
                 'red_boxes': red_entering,
                 'blue_boxes': blue_entering,
-                'black_boxes': black_entering,
+                'bottles': bottles_entering,
                 'total': total_entering
             },
             'exiting': {
                 'red_boxes': red_exiting,
                 'blue_boxes': blue_exiting,
-                'black_boxes': black_exiting,
+                'bottles': bottles_exiting,
                 'total': total_exiting
             },
             'statistics': {

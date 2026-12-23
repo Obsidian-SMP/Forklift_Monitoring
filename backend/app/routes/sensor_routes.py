@@ -1,5 +1,7 @@
 from flask import Blueprint, jsonify, request
 from datetime import datetime, timedelta, timezone
+from app import socketio
+from app.services.websocket_service import broadcast_update
 
 # IST timezone (UTC+5:30)
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -94,37 +96,9 @@ def get_environment_stats():
         return jsonify({'error': str(e)}), 500
 
 
-@sensor_bp.route('/environment/test-save', methods=['POST'])
-def test_save_dht():
-    """Test endpoint to manually save current DHT reading to database"""
-    try:
-        from app.services.dht_sensor import get_dht_reading
-        
-        reading = get_dht_reading()
-        if reading:
-            sensor = WarehouseSensor.create(
-                temperature=reading['temperature'],
-                humidity=reading['humidity'],
-                sensor_id='dht11_gpio21'
-            )
-            return jsonify({
-                'message': 'Successfully saved DHT reading',
-                'reading': reading,
-                'saved': sensor.to_dict()
-            }), 201
-        else:
-            return jsonify({'error': 'Failed to read DHT sensor'}), 500
-    except Exception as e:
-        import traceback
-        return jsonify({
-            'error': str(e),
-            'traceback': traceback.format_exc()
-        }), 500
-
-
 @sensor_bp.route('/environment', methods=['POST'])
 def add_environment_data():
-    """Manually add warehouse sensor data (REST endpoint for DHT11)"""
+    """Receive temperature and humidity data from the remote sensor."""
     try:
         data = request.get_json()
         
@@ -133,7 +107,19 @@ def add_environment_data():
             humidity=data['humidity'],
             sensor_id=data.get('sensor_id', 'warehouse_main')
         )
-        
-        return jsonify(sensor.to_dict()), 201
+
+        reading = sensor.to_dict()
+        broadcast_update(
+            socketio,
+            'warehouse_sensor',
+            {
+                **reading,
+                'status': 'success',
+                'source': 'raspberry_pi',
+            },
+            room='warehouse_environment',
+        )
+
+        return jsonify(reading), 201
     except Exception as e:
         return jsonify({'error': str(e)}), 400

@@ -1,6 +1,6 @@
 from flask import Flask
 from flask_cors import CORS
-from flask_socketio import SocketIO
+from flask_socketio import SocketIO, join_room
 from flask import send_from_directory
 import os
 
@@ -18,6 +18,11 @@ def create_app(config_class=Config):
     # Initialize SocketIO (use threading for Python 3.13+ compatibility)
     socketio.init_app(app, cors_allowed_origins="*", async_mode='threading')
     
+    @socketio.on('subscribe_environment', namespace='/')
+    def subscribe_environment():
+        join_room('warehouse_environment')
+        return {'status': 'subscribed'}
+
     # Initialize SQLite Database
     from app.models import init_db
     init_db(app.config['DATABASE'])
@@ -47,10 +52,6 @@ def create_app(config_class=Config):
     app.register_blueprint(camera_bp, url_prefix='/api/camera')
     app.register_blueprint(alerts_bp, url_prefix='/api/alerts')
     app.register_blueprint(streaming_bp, url_prefix='/api/stream')
-    
-    # Start positioning engine
-    from app.services.positioning_engine import start_positioning_engine
-    start_positioning_engine()
     
     # Initialize MQTT service
     from app.services.mqtt_service import mqtt_service

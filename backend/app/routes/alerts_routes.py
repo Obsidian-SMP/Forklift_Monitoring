@@ -6,16 +6,26 @@ Real-time alerts from warehouse data
 from flask import Blueprint, jsonify, request
 from datetime import datetime, timedelta
 import json
-from app.services.alerts_service import AlertsService, NotificationService
+import threading
+from app.services.alerts_service import AlertsService
 from app.services.notification_service import notification_service
 from app import socketio
-from app.models import Inventory, DetectedObject, WarehouseEntry, InventoryTransaction, AlertEvent
+from app.models import (
+    Inventory,
+    DetectedObject,
+    WarehouseEntry,
+    InventoryTransaction,
+    AlertEvent,
+    InventoryAlertSettings,
+    InventoryAlertNotificationState,
+)
 
 alerts_bp = Blueprint('alerts', __name__)
 
 # Store alert settings in memory (in production, use database)
 ALERT_SETTINGS = {
-    'low_stock_threshold': 10,
+    'low_stock_threshold': 3,
+    'warehouse_capacity': 30,
     'confidence_threshold': 0.75,
     'enabled_alerts': {
         'inventory_detected': True,
@@ -25,6 +35,7 @@ ALERT_SETTINGS = {
         'forklift_in_zone': True,
         'low_inventory': True,
         'out_of_stock': True,
+        'inventory_full': True,
         'item_added': True,
         'high_detection_confidence': True,
         'low_detection_confidence': True,
@@ -41,13 +52,155 @@ ALERT_SETTINGS = {
     }
 }
 
-# Cache for tracking which alerts have been notified
-NOTIFIED_ALERTS = set()
+INVENTORY_NOTIFICATION_TYPES = {
+    'low_inventory',
+    'inventory_full',
+    'out_of_stock',
+}
+INVENTORY_NOTIFICATION_CHANNELS = ('email', 'whatsapp')
+INVENTORY_NOTIFICATION_LOCK = threading.Lock()
 ANNOUNCED_ALERTS = set()
 
-def process_alert_notifications(alerts):
+
+def load_inventory_alert_settings():
+    with INVENTORY_NOTIFICATION_LOCK:
+        settings, _ = InventoryAlertSettings.get_or_create(
+            id=1,
+            defaults={
+                'low_stock_threshold': 3,
+                'warehouse_capacity': 30,
+            },
+        )
+        ALERT_SETTINGS['low_stock_threshold'] = settings.low_stock_threshold
+        ALERT_SETTINGS['warehouse_capacity'] = settings.warehouse_capacity
+    return settings
+
+
+def _inventory_alert_key(alert):
+    if alert.get('type') == 'inventory_full':
+        return 'warehouse:total'
+    item_id = (alert.get('metadata') or {}).get('item_id')
+    return f'item:{item_id}' if item_id is not None else None
+
+
+def _process_inventory_state_notifications():
+    """Send only inventory-state alerts, once per state transition and channel."""
+    settings = load_inventory_alert_settings()
+    items = list(Inventory.select())
+    current_states = {
+        f'item:{item.item_id}': (
+            'out_of_stock' if item.quantity <= 0 else
+            'low_inventory' if item.quantity <= settings.low_stock_threshold else
+            'normal'
+        )
+        for item in items
+    }
+
+    total_quantity = sum(item.quantity for item in items)
+    current_states['warehouse:total'] = (
+        'inventory_full'
+        if total_quantity >= settings.warehouse_capacity
+        else 'normal'
+    )
+
+    inventory_alerts = AlertsService.get_inventory_alerts(
+        low_stock_threshold=settings.low_stock_threshold,
+        warehouse_capacity=settings.warehouse_capacity,
+        inventory_items=items,
+    )
+    alerts_by_key = {
+        key: alert
+        for alert in inventory_alerts
+        if alert.get('type') in INVENTORY_NOTIFICATION_TYPES
+        for key in [_inventory_alert_key(alert)]
+        if key is not None
+    }
+    delivery_attempts = []
+    now = datetime.utcnow()
+
+    with INVENTORY_NOTIFICATION_LOCK:
+        states_by_key = {
+            state.alert_key: state
+            for state in InventoryAlertNotificationState.select()
+        }
+
+        # Clear prior transition markers after a condition returns to normal.
+        for key, state in states_by_key.items():
+            if current_states.get(key, 'normal') == 'normal':
+                state.current_state = 'normal'
+                state.email_attempted_state = 'normal'
+                state.whatsapp_attempted_state = 'normal'
+                state.updated_at = now
+                state.save()
+
+        recipients = ALERT_SETTINGS.get('notification_recipients', {})
+        channels = ALERT_SETTINGS.get('notification_channels', {})
+
+        for key, alert in alerts_by_key.items():
+            if not ALERT_SETTINGS['enabled_alerts'].get(alert['type'], True):
+                continue
+
+            state = states_by_key.get(key)
+            if state is None:
+                state = InventoryAlertNotificationState.create(alert_key=key)
+                states_by_key[key] = state
+
+            state.current_state = alert['type']
+            for channel in INVENTORY_NOTIFICATION_CHANNELS:
+                recipient_key = 'sms' if channel == 'whatsapp' else 'email'
+                channel_state = f'{channel}_attempted_state'
+                if (
+                    not channels.get(channel, False)
+                    or not recipients.get(recipient_key)
+                    or getattr(state, channel_state) == alert['type']
+                ):
+                    continue
+
+                # Persist the attempt before sending so concurrent requests and
+                # restarts cannot repeatedly deliver the same state.
+                setattr(state, channel_state, alert['type'])
+                delivery_attempts.append((alert, channel))
+
+            state.updated_at = now
+            state.save()
+
+    results = []
+    for alert, channel in delivery_attempts:
+        try:
+            result = notification_service.send_alert_notification(
+                alert,
+                ALERT_SETTINGS,
+                force_channels=[channel],
+            )
+            results.append({
+                'alert_id': alert['id'],
+                'type': alert['type'],
+                'channel': channel,
+                'success': result.get('all_success', False),
+                'result': result,
+            })
+        except Exception as exc:
+            print(
+                f"Failed to send {channel} {alert['type']} notification "
+                f"for {alert['id']}: {exc}"
+            )
+            results.append({
+                'alert_id': alert['id'],
+                'type': alert['type'],
+                'channel': channel,
+                'success': False,
+                'error': str(exc),
+            })
+
+    return {
+        'processed': len(results),
+        'results': results,
+    }
+
+
+def process_alert_notifications(alerts, include_inventory_notifications=False):
     """
-    Process alerts and send notifications for high-priority ones
+    Emit in-app alerts and optionally process inventory-state notifications.
     
     Args:
         alerts: List of alert dictionaries
@@ -55,55 +208,16 @@ def process_alert_notifications(alerts):
     Returns:
         Dict with notification results
     """
-    results = []
-    
     for alert in alerts:
         alert_id = alert.get('id')
-        alert_type = alert.get('type')
-        severity = alert.get('severity')
         
         if alert_id and alert_id not in ANNOUNCED_ALERTS:
             socketio.emit('alert_received', alert)
             ANNOUNCED_ALERTS.add(alert_id)
 
-        # Skip alerts already delivered. Every alert visible in the alert tab
-        # is eligible for configured email/WhatsApp delivery.
-        if alert_id in NOTIFIED_ALERTS:
-            continue
-        
-        # Check if any notification channels are enabled
-        channels_enabled = any(
-            ALERT_SETTINGS['notification_channels'].get(channel, False)
-            for channel in ('email', 'whatsapp', 'sms')
-        )
-        if not channels_enabled or not alert_id:
-            continue
-        
-        # Send notification
-        try:
-            result = notification_service.send_alert_notification(
-                alert,
-                ALERT_SETTINGS
-            )
-            
-            if result.get('success_count', 0) > 0:
-                NOTIFIED_ALERTS.add(alert_id)
-                results.append({
-                    'alert_id': alert_id,
-                    'success': True,
-                    'result': result
-                })
-        except Exception as e:
-            results.append({
-                'alert_id': alert_id,
-                'success': False,
-                'error': str(e)
-            })
-    
-    return {
-        'processed': len(results),
-        'results': results
-    }
+    if include_inventory_notifications:
+        return _process_inventory_state_notifications()
+    return {'processed': 0, 'results': []}
 
 
 @alerts_bp.route('/zone', methods=['POST'])
@@ -147,10 +261,11 @@ def create_zone_alert():
 
 
 
-@alerts_bp.route('/', methods=['GET'])
+@alerts_bp.route('/', methods=['GET'], strict_slashes=False)
 def get_alerts():
     """Get all real alerts from warehouse data"""
     try:
+        load_inventory_alert_settings()
         # Get query parameters
         severity = request.args.get('severity')
         alert_type = request.args.get('type')
@@ -162,7 +277,8 @@ def get_alerts():
             'type': alert_type,
             'source': source,
             'limit': limit,
-            'low_stock_threshold': ALERT_SETTINGS['low_stock_threshold']
+            'low_stock_threshold': ALERT_SETTINGS['low_stock_threshold'],
+            'warehouse_capacity': ALERT_SETTINGS['warehouse_capacity'],
         }
         
         # Get alerts from service with error handling
@@ -175,21 +291,17 @@ def get_alerts():
         # Filter by enabled alerts
         alerts = [a for a in alerts if ALERT_SETTINGS['enabled_alerts'].get(a.get('type', ''), True)]
         
-        # Process alerts for automatic notifications
-        notification_result = None
-        if alerts:
-            try:
-                notification_result = process_alert_notifications(alerts)
-                if notification_result['processed'] > 0:
-                    print(f"✉️ Sent {notification_result['processed']} automatic notifications")
-            except Exception as e:
-                print(f"Error processing notifications: {e}")
+        # Inventory notifications run independently of the alert-list filters.
+        notification_result = process_alert_notifications(
+            alerts,
+            include_inventory_notifications=True,
+        )
         
         return jsonify({
             'count': len(alerts),
             'alerts': alerts,
             'settings': ALERT_SETTINGS,
-            'notifications_sent': notification_result['processed'] if notification_result else 0
+            'notifications_sent': notification_result['processed']
         }), 200
     except Exception as e:
         print(f"Error in get_alerts: {str(e)}")
@@ -219,7 +331,12 @@ def get_alert(alert_id):
 def get_alert_statistics():
     """Get alert statistics and summary"""
     try:
-        alerts = AlertsService.get_all_alerts({'limit': 1000})
+        load_inventory_alert_settings()
+        alerts = AlertsService.get_all_alerts({
+            'limit': 1000,
+            'low_stock_threshold': ALERT_SETTINGS['low_stock_threshold'],
+            'warehouse_capacity': ALERT_SETTINGS['warehouse_capacity'],
+        })
         
         # Calculate statistics with error handling
         stats = {
@@ -277,6 +394,7 @@ def get_alert_statistics():
 def get_alert_settings():
     """Get alert configuration settings"""
     try:
+        load_inventory_alert_settings()
         return jsonify(ALERT_SETTINGS), 200
     except Exception as e:
         return jsonify({'error': str(e)}), 500
@@ -287,15 +405,42 @@ def update_alert_settings():
     """Update alert configuration settings"""
     try:
         global ALERT_SETTINGS
-        data = request.get_json()
+        data = request.get_json(silent=True) or {}
+        if not isinstance(data, dict):
+            return jsonify({'error': 'Settings must be a JSON object'}), 400
+
+        low_stock_threshold = data.get('low_stock_threshold')
+        warehouse_capacity = data.get('warehouse_capacity')
+        if low_stock_threshold is not None and (
+            isinstance(low_stock_threshold, bool)
+            or not isinstance(low_stock_threshold, int)
+            or low_stock_threshold < 0
+        ):
+            return jsonify({'error': 'low_stock_threshold must be a non-negative integer'}), 400
+        if warehouse_capacity is not None and (
+            isinstance(warehouse_capacity, bool)
+            or not isinstance(warehouse_capacity, int)
+            or warehouse_capacity < 1
+        ):
+            return jsonify({'error': 'warehouse_capacity must be a positive integer'}), 400
+
+        persisted_settings = load_inventory_alert_settings()
         
         # Track if recipients were updated
         recipients_updated = False
         old_recipients = ALERT_SETTINGS['notification_recipients'].copy()
         
         # Update allowed fields
-        if 'low_stock_threshold' in data:
-            ALERT_SETTINGS['low_stock_threshold'] = data['low_stock_threshold']
+        if low_stock_threshold is not None:
+            ALERT_SETTINGS['low_stock_threshold'] = low_stock_threshold
+            persisted_settings.low_stock_threshold = low_stock_threshold
+        
+        if warehouse_capacity is not None:
+            ALERT_SETTINGS['warehouse_capacity'] = warehouse_capacity
+            persisted_settings.warehouse_capacity = warehouse_capacity
+
+        if low_stock_threshold is not None or warehouse_capacity is not None:
+            persisted_settings.save()
         
         if 'confidence_threshold' in data:
             ALERT_SETTINGS['confidence_threshold'] = data['confidence_threshold']
@@ -361,7 +506,7 @@ def send_test_notifications_for_new_recipients(old_recipients: dict, new_recipie
             "You will now receive alert notifications for:\n"
             "- Low inventory alerts\n"
             "- Out of stock alerts\n"
-            "- Inventory detection alerts\n\n"
+            "- Warehouse inventory full alerts\n\n"
             "If you did not request this, please contact your system administrator.\n\n"
             "Best regards,\n"
             "Warehouse IoT System"
@@ -377,7 +522,7 @@ def send_test_notifications_for_new_recipients(old_recipients: dict, new_recipie
             "You will receive alerts for:\n"
             "• Low inventory\n"
             "• Out of stock\n"
-            "• Inventory detection\n\n"
+            "• Warehouse inventory full\n\n"
             "This is a test message to confirm delivery."
         )
         result = notification_service.send_whatsapp(phone, message)
@@ -415,15 +560,30 @@ def toggle_alert_type(alert_type):
 def send_notification():
     """Send notification for an alert"""
     try:
-        data = request.get_json()
+        data = request.get_json(silent=True) or {}
         alert = data.get('alert')
-        channels = data.get('channels', ['in_app'])
-        recipients = data.get('recipients', [])
-        
-        notifications = NotificationService.send_notification(
-            alert, 
-            channels=channels,
-            recipients=recipients
+        if not isinstance(alert, dict):
+            return jsonify({'error': 'Alert data required'}), 400
+        if alert.get('type') not in INVENTORY_NOTIFICATION_TYPES:
+            return jsonify({'error': 'Only inventory state alerts can be sent externally'}), 400
+
+        channels = data.get('channels') or [
+            channel for channel in INVENTORY_NOTIFICATION_CHANNELS
+            if ALERT_SETTINGS['notification_channels'].get(channel, False)
+        ]
+        if not isinstance(channels, list):
+            return jsonify({'error': 'channels must be a list'}), 400
+        channels = [
+            channel for channel in dict.fromkeys(channels)
+            if channel in INVENTORY_NOTIFICATION_CHANNELS
+        ]
+        if not channels:
+            return jsonify({'error': 'No email or WhatsApp channels are enabled'}), 400
+
+        notifications = notification_service.send_alert_notification(
+            alert,
+            ALERT_SETTINGS,
+            force_channels=channels,
         )
         
         return jsonify({
@@ -438,6 +598,7 @@ def send_notification():
 def get_inventory_analytics():
     """Get inventory statistics and analytics"""
     try:
+        load_inventory_alert_settings()
         # Get inventory statistics
         total_items = Inventory.select().count()
         in_stock = Inventory.select().where(Inventory.status == 'in_stock').count()
@@ -498,7 +659,8 @@ def get_inventory_analytics():
             'status_breakdown': status_breakdown,
             'categories': categories,
             'threshold_settings': {
-                'low_stock_threshold': ALERT_SETTINGS['low_stock_threshold']
+                'low_stock_threshold': ALERT_SETTINGS['low_stock_threshold'],
+                'warehouse_capacity': ALERT_SETTINGS['warehouse_capacity'],
             }
         }), 200
     except Exception as e:
@@ -512,7 +674,10 @@ def test_sms():
     """Test SMS notification"""
     try:
         data = request.get_json() or {}
-        to = data.get('to', notification_service.default_phone_to)
+        recipients = ALERT_SETTINGS['notification_recipients'].get('sms', [])
+        to = data.get('to') or (recipients[0] if recipients else None)
+        if not to:
+            return jsonify({'error': 'Provide a phone number or add a WhatsApp recipient'}), 400
         message = data.get('message', 'Test SMS from Warehouse IoT System')
         
         result = notification_service.send_sms(to, message)
@@ -532,7 +697,10 @@ def test_whatsapp():
     """Test WhatsApp notification"""
     try:
         data = request.get_json() or {}
-        to = data.get('to', notification_service.default_whatsapp_to)
+        recipients = ALERT_SETTINGS['notification_recipients'].get('sms', [])
+        to = data.get('to') or (recipients[0] if recipients else None)
+        if not to:
+            return jsonify({'error': 'Provide a phone number or add a WhatsApp recipient'}), 400
         message = data.get('message', '🚨 Test WhatsApp message from Warehouse IoT System\n\nThis is a test notification.')
         
         result = notification_service.send_whatsapp(to, message)
@@ -552,7 +720,10 @@ def test_email():
     """Test Email notification"""
     try:
         data = request.get_json() or {}
-        to = data.get('to', notification_service.smtp_email)
+        recipients = ALERT_SETTINGS['notification_recipients'].get('email', [])
+        to = data.get('to') or (recipients[0] if recipients else None)
+        if not to:
+            return jsonify({'error': 'Provide an email address or add an email recipient'}), 400
         subject = data.get('subject', 'Test Email from Warehouse IoT System')
         body = data.get('body', 'This is a test email notification from the Warehouse IoT System.\n\nIf you received this, email notifications are working correctly.')
         
@@ -584,9 +755,28 @@ def test_full_notification():
             'timestamp': datetime.utcnow().isoformat(),
             'metadata': {'test': True}
         }
+        if test_alert['type'] not in INVENTORY_NOTIFICATION_TYPES:
+            return jsonify({
+                'error': 'Only inventory state alert types can be tested',
+                'success': False,
+            }), 400
         
         # Get channels to test (or use all enabled)
         force_channels = data.get('channels')  # e.g., ['email', 'whatsapp']
+        if force_channels is None:
+            force_channels = [
+                channel for channel in INVENTORY_NOTIFICATION_CHANNELS
+                if ALERT_SETTINGS['notification_channels'].get(channel, False)
+            ]
+        elif isinstance(force_channels, list):
+            force_channels = [
+                channel for channel in dict.fromkeys(force_channels)
+                if channel in INVENTORY_NOTIFICATION_CHANNELS
+            ]
+        else:
+            return jsonify({'error': 'channels must be a list', 'success': False}), 400
+        if not force_channels:
+            return jsonify({'error': 'No email or WhatsApp channels selected', 'success': False}), 400
         
         # Send notification
         result = notification_service.send_alert_notification(
@@ -616,7 +806,29 @@ def send_alert_notification():
             return jsonify({'error': 'Alert data required', 'success': False}), 400
         
         alert_data = data['alert']
-        force_channels = data.get('channels')  # Optional: force specific channels
+        if not isinstance(alert_data, dict):
+            return jsonify({'error': 'Alert data must be an object', 'success': False}), 400
+        if alert_data.get('type') not in INVENTORY_NOTIFICATION_TYPES:
+            return jsonify({
+                'error': 'Only inventory state alerts can be sent externally',
+                'success': False,
+            }), 400
+
+        force_channels = data.get('channels')
+        if force_channels is None:
+            force_channels = [
+                channel for channel in INVENTORY_NOTIFICATION_CHANNELS
+                if ALERT_SETTINGS['notification_channels'].get(channel, False)
+            ]
+        elif isinstance(force_channels, list):
+            force_channels = [
+                channel for channel in dict.fromkeys(force_channels)
+                if channel in INVENTORY_NOTIFICATION_CHANNELS
+            ]
+        else:
+            return jsonify({'error': 'channels must be a list', 'success': False}), 400
+        if not force_channels:
+            return jsonify({'error': 'No email or WhatsApp channels selected', 'success': False}), 400
         
         # Send notification
         result = notification_service.send_alert_notification(
@@ -639,17 +851,22 @@ def send_alert_notification():
 def process_notifications():
     """Process current alerts and send notifications for high-priority ones"""
     try:
+        load_inventory_alert_settings()
         # Get current alerts
         filters = {
             'limit': 100,
-            'low_stock_threshold': ALERT_SETTINGS['low_stock_threshold']
+            'low_stock_threshold': ALERT_SETTINGS['low_stock_threshold'],
+            'warehouse_capacity': ALERT_SETTINGS['warehouse_capacity'],
         }
         
         alerts = AlertsService.get_all_alerts(filters)
         alerts = [a for a in alerts if ALERT_SETTINGS['enabled_alerts'].get(a.get('type', ''), True)]
         
         # Process and send notifications
-        result = process_alert_notifications(alerts)
+        result = process_alert_notifications(
+            alerts,
+            include_inventory_notifications=True,
+        )
         
         return jsonify({
             'success': True,

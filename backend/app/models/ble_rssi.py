@@ -41,6 +41,31 @@ class WiFiGateway(Model):
         }
 
 
+class GatewayRSSICalibration(Model):
+    """Persist fitted log-distance calibration for a BLE gateway."""
+
+    gateway_id = CharField(unique=True, index=True)
+    tx_power = FloatField()
+    path_loss_n = FloatField()
+    rmse = FloatField()
+    sample_count = IntegerField()
+    updated_at = DateTimeField(default=datetime.utcnow)
+
+    class Meta:
+        database = db
+        table_name = 'gateway_rssi_calibration'
+
+    def to_dict(self):
+        return {
+            'gateway_id': self.gateway_id,
+            'tx_power': self.tx_power,
+            'path_loss_n': self.path_loss_n,
+            'rmse': self.rmse,
+            'sample_count': self.sample_count,
+            'updated_at': self.updated_at.isoformat()
+        }
+
+
 class BLERSSIData(Model):
     """Model for storing Bluetooth RSSI readings from mobile app gateways"""
     

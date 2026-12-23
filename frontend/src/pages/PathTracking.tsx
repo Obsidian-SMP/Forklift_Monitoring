@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { DashboardLayout } from '@/components/layout/DashboardLayout';
+import { usePositioningActivation } from '@/hooks/usePositioningActivation';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -66,6 +67,8 @@ interface DrawingZone {
 }
 
 export default function PathTracking() {
+  usePositioningActivation();
+
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [gateways, setGateways] = useState<Gateway[]>([]);
   const [currentPosition, setCurrentPosition] = useState<Position | null>(null);

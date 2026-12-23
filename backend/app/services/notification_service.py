@@ -37,13 +37,13 @@ class NotificationService:
             try:
                 from twilio.rest import Client
                 self.twilio_client = Client(self.twilio_account_sid, self.twilio_auth_token)
-                logger.info("✅ Twilio client initialized successfully")
+                logger.debug("Twilio client initialized")
             except ImportError:
                 logger.error("❌ Twilio package not installed. Run: pip install twilio")
             except Exception as e:
                 logger.error(f"❌ Failed to initialize Twilio client: {e}")
         else:
-            logger.warning("⚠️ Twilio credentials not found in environment")
+            logger.debug("Twilio credentials are not configured")
     
     def send_sms(self, to: str, message: str) -> Dict[str, any]:
         """
@@ -58,7 +58,7 @@ class NotificationService:
         """
         if not self.twilio_client:
             error = "Twilio client not initialized"
-            logger.error(f"❌ SMS: {error}")
+            logger.debug("SMS not sent: %s", error)
             return {'success': False, 'error': error}
         
         try:
@@ -72,7 +72,7 @@ class NotificationService:
                 to=to
             )
             
-            logger.info(f"✅ SMS sent successfully to {to}: {sms.sid}")
+            logger.debug("SMS sent successfully")
             return {
                 'success': True,
                 'message_sid': sms.sid,
@@ -98,7 +98,7 @@ class NotificationService:
         """
         if not self.twilio_client:
             error = "Twilio client not initialized"
-            logger.error(f"❌ WhatsApp: {error}")
+            logger.debug("WhatsApp not sent: %s", error)
             return {'success': False, 'error': error}
         
         try:
@@ -115,7 +115,7 @@ class NotificationService:
                 to=to
             )
             
-            logger.info(f"✅ WhatsApp sent successfully to {to}: {whatsapp.sid}")
+            logger.debug("WhatsApp message sent successfully")
             return {
                 'success': True,
                 'message_sid': whatsapp.sid,
@@ -143,7 +143,7 @@ class NotificationService:
         """
         if not self.smtp_email or not self.smtp_password:
             error = "SMTP credentials not configured"
-            logger.error(f"❌ Email: {error}")
+            logger.debug("Email not sent: %s", error)
             return {'success': False, 'error': error}
         
         try:
@@ -164,7 +164,7 @@ class NotificationService:
                 server.login(self.smtp_email, self.smtp_password)
                 server.send_message(msg)
             
-            logger.info(f"✅ Email sent successfully to {to}")
+            logger.debug("Email sent successfully")
             return {
                 'success': True,
                 'to': to,
@@ -316,7 +316,7 @@ class NotificationService:
         if 'email' in channels_to_use:
             email_list = recipients.get('email', [])
             if not email_list:
-                logger.warning("⚠️ No email recipients configured in settings")
+                logger.debug("No email recipients configured")
                 
             for email in email_list[:3]:  # Limit to 3 recipients
                 subject = f"[{severity.upper()}] Warehouse Alert: {alert_type}"
@@ -326,7 +326,7 @@ class NotificationService:
         if 'whatsapp' in channels_to_use:
             phone_list = recipients.get('sms', [])  # Use SMS list for WhatsApp
             if not phone_list:
-                logger.warning("⚠️ No WhatsApp/SMS recipients configured in settings")
+                logger.debug("No WhatsApp/SMS recipients configured")
                 
             for phone in phone_list[:2]:  # Limit to 2 recipients
                 result = self.send_whatsapp(phone, formatted_message)
@@ -335,7 +335,7 @@ class NotificationService:
         if 'sms' in channels_to_use:
             phone_list = recipients.get('sms', [])
             if not phone_list:
-                logger.warning("⚠️ No SMS recipients configured in settings")
+                logger.debug("No SMS recipients configured")
                 
             for phone in phone_list[:2]:  # Limit to 2 recipients
                 # For SMS, shorten the message

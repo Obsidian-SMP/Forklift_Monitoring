@@ -52,12 +52,12 @@ interface WarehouseStats {
     total_detected: number;
     red_boxes_detected: number;
     blue_boxes_detected: number;
-    black_boxes_detected: number;
+    bottles_detected: number;
   };
   warehouse_statistics: {
     red_boxes_in_warehouse: number;
     blue_boxes_in_warehouse: number;
-    black_boxes_in_warehouse: number;
+    bottles_in_warehouse: number;
     total_in_warehouse: number;
   };
   inventory: {
@@ -76,13 +76,13 @@ interface GeneralStatistics {
   entering: {
     red_boxes: number;
     blue_boxes: number;
-    black_boxes: number;
+    bottles: number;
     total: number;
   };
   exiting: {
     red_boxes: number;
     blue_boxes: number;
-    black_boxes: number;
+    bottles: number;
     total: number;
   };
   statistics: {
@@ -94,6 +94,30 @@ interface GeneralStatistics {
     net_change: number;
   };
 }
+
+const normalizeObjectType = (objectType?: string | null) => {
+  if (objectType?.trim().toLowerCase().replace(/\s+/g, '_') === 'black_box') {
+    return 'bottle';
+  }
+  return objectType;
+};
+
+const displayObjectType = (objectType?: string | null) =>
+  normalizeObjectType(objectType)?.replace(/_/g, ' ').toUpperCase();
+
+const displayObjectId = (objectId: string) =>
+  objectId.replace(/^black_box(?=-)/i, 'bottle');
+
+const displayInventoryName = (name: string) =>
+  normalizeObjectType(name) === 'bottle' ? 'Bottle' : name;
+
+const displayInventoryCategory = (category: string) =>
+  (
+    normalizeObjectType(category) === 'bottle' ||
+    category.trim().toLowerCase() === 'black'
+  )
+    ? 'Bottle'
+    : category;
 
 export default function InventoryManagement() {
   const [inventoryItems, setInventoryItems] = useState<InventoryItem[]>([]);
@@ -111,6 +135,10 @@ export default function InventoryManagement() {
   const [autoDetectEnabled, setAutoDetectEnabled] = useState(false);
   const [lastDetectionTime, setLastDetectionTime] = useState<string | null>(null);
   const [detectionMessage, setDetectionMessage] = useState<string | null>(null);
+  const [lowStockThreshold, setLowStockThreshold] = useState('3');
+  const [warehouseCapacity, setWarehouseCapacity] = useState('30');
+  const [savingAlertSettings, setSavingAlertSettings] = useState(false);
+  const [alertSettingsMessage, setAlertSettingsMessage] = useState<string | null>(null);
 
   const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
   const API_HOST = (import.meta.env.VITE_API_URL || 'http://localhost:5000/api').replace('/api', '');
@@ -142,9 +170,9 @@ export default function InventoryManagement() {
         
         // Show feedback about the detection
         if (result.is_new) {
-          setDetectionMessage(`✓ New object detected: ${result.object.object_id}`);
+          setDetectionMessage(`✓ New object detected: ${displayObjectId(result.object.object_id)}`);
         } else {
-          setDetectionMessage(`⟳ Updated existing object: ${result.object.object_id}`);
+          setDetectionMessage(`⟳ Updated existing object: ${displayObjectId(result.object.object_id)}`);
         }
         
         // Clear message after 3 seconds
@@ -168,6 +196,7 @@ export default function InventoryManagement() {
   // Fetch data on mount
   useEffect(() => {
     loadAllData();
+    fetchInventoryAlertSettings();
     fetchGeneralStats(timePeriod);
     const interval = setInterval(() => {
       loadAllData();
@@ -246,6 +275,58 @@ export default function InventoryManagement() {
       console.error('Error fetching stats:', err);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const fetchInventoryAlertSettings = async () => {
+    try {
+      const response = await fetch(`${API_BASE}/alerts/settings`);
+      const settings = await response.json();
+      if (!response.ok) {
+        throw new Error(settings.error || 'Failed to load inventory alert settings');
+      }
+      setLowStockThreshold(String(settings.low_stock_threshold ?? 3));
+      setWarehouseCapacity(String(settings.warehouse_capacity ?? 30));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load inventory alert settings');
+    }
+  };
+
+  const saveInventoryAlertSettings = async () => {
+    const lowThreshold = Number(lowStockThreshold);
+    const capacity = Number(warehouseCapacity);
+    if (!lowStockThreshold.trim() || !Number.isInteger(lowThreshold) || lowThreshold < 0) {
+      setError('Low-stock threshold must be a non-negative whole number.');
+      return;
+    }
+    if (!warehouseCapacity.trim() || !Number.isInteger(capacity) || capacity < 1) {
+      setError('Warehouse capacity must be a positive whole number.');
+      return;
+    }
+
+    setSavingAlertSettings(true);
+    setError(null);
+    setAlertSettingsMessage(null);
+    try {
+      const response = await fetch(`${API_BASE}/alerts/settings`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          low_stock_threshold: lowThreshold,
+          warehouse_capacity: capacity,
+        }),
+      });
+      const result = await response.json();
+      if (!response.ok) {
+        throw new Error(result.error || 'Failed to save inventory alert settings');
+      }
+      setLowStockThreshold(String(result.settings.low_stock_threshold));
+      setWarehouseCapacity(String(result.settings.warehouse_capacity));
+      setAlertSettingsMessage('Inventory alert limits saved.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to save inventory alert settings');
+    } finally {
+      setSavingAlertSettings(false);
     }
   };
 
@@ -448,6 +529,64 @@ export default function InventoryManagement() {
           </Alert>
         )}
 
+        <Card>
+          <CardHeader>
+            <CardTitle>Inventory Alert Limits</CardTitle>
+            <CardDescription>
+              Configure the per-item low-stock threshold and total warehouse capacity.
+              Email and WhatsApp alerts are sent only when these inventory states change.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              <div>
+                <label className="text-sm font-medium" htmlFor="low-stock-threshold">
+                  Low-stock threshold per item
+                </label>
+                <Input
+                  id="low-stock-threshold"
+                  type="number"
+                  min="0"
+                  step="1"
+                  value={lowStockThreshold}
+                  onChange={(event) => setLowStockThreshold(event.target.value)}
+                  className="mt-1"
+                />
+                <p className="mt-1 text-xs text-muted-foreground">
+                  A stock quantity from 1 through this value is considered low. Default: 3.
+                </p>
+              </div>
+              <div>
+                <label className="text-sm font-medium" htmlFor="warehouse-capacity">
+                  Warehouse capacity (total units)
+                </label>
+                <Input
+                  id="warehouse-capacity"
+                  type="number"
+                  min="1"
+                  step="1"
+                  value={warehouseCapacity}
+                  onChange={(event) => setWarehouseCapacity(event.target.value)}
+                  className="mt-1"
+                />
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Inventory full is based on the sum of all item quantities. Default: 30.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-3">
+              <Button onClick={saveInventoryAlertSettings} disabled={savingAlertSettings}>
+                {savingAlertSettings ? 'Saving…' : 'Save alert limits'}
+              </Button>
+              {alertSettingsMessage && (
+                <span className="text-sm text-green-600 dark:text-green-400">
+                  {alertSettingsMessage}
+                </span>
+              )}
+            </div>
+          </CardContent>
+        </Card>
+
         {/* Tabs */}
         <div className="flex gap-2 border-b">
           <button
@@ -525,19 +664,19 @@ export default function InventoryManagement() {
                         <CardHeader>
                           <div className="flex items-start justify-between">
                             <div className="flex-1">
-                              <CardTitle className="text-lg">{obj.object_id}</CardTitle>
+                              <CardTitle className="text-lg">{displayObjectId(obj.object_id)}</CardTitle>
                               <CardDescription>
                                 Forklift: {obj.forklift_id}
                               </CardDescription>
                               {obj.object_type && (
                                 <div className="mt-2">
                                   <span className={`inline-block px-3 py-1 rounded-full text-xs font-semibold ${
-                                    obj.object_type === 'red_box' ? 'bg-red-500/20 text-red-600 dark:text-red-400 border border-red-500/30' :
-                                    obj.object_type === 'blue_box' ? 'bg-blue-500/20 text-blue-600 dark:text-blue-400 border border-blue-500/30' :
-                                    obj.object_type === 'black_box' ? 'bg-slate-500/20 text-foreground border border-slate-500/30' :
+                                    normalizeObjectType(obj.object_type) === 'red_box' ? 'bg-red-500/20 text-red-600 dark:text-red-400 border border-red-500/30' :
+                                    normalizeObjectType(obj.object_type) === 'blue_box' ? 'bg-blue-500/20 text-blue-600 dark:text-blue-400 border border-blue-500/30' :
+                                    normalizeObjectType(obj.object_type) === 'bottle' ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30' :
                                     'bg-muted text-foreground border border-border'
                                   }`}>
-                                    {obj.object_type?.replace('_', ' ').toUpperCase()}
+                                    {displayObjectType(obj.object_type)}
                                   </span>
                                 </div>
                               )}
@@ -556,7 +695,7 @@ export default function InventoryManagement() {
                             <div className="bg-gray-100 rounded aspect-video flex items-center justify-center overflow-hidden">
                               <img 
                                 src={`${API_HOST}${obj.photo_url}`}
-                                alt={obj.object_id}
+                                alt={displayObjectId(obj.object_id)}
                                 className="w-full h-full object-contain"
                                 onError={(e) => {
                                   e.currentTarget.style.display = 'none';
@@ -661,9 +800,9 @@ export default function InventoryManagement() {
                               </div>
                             )}
                           </TableCell>
-                          <TableCell className="font-mono text-sm">{item.item_id}</TableCell>
-                          <TableCell className="font-medium">{item.item_name}</TableCell>
-                          <TableCell>{item.category || '-'}</TableCell>
+                          <TableCell className="font-mono text-sm">{displayObjectId(item.item_id)}</TableCell>
+                          <TableCell className="font-medium">{displayInventoryName(item.item_name)}</TableCell>
+                          <TableCell>{displayInventoryCategory(item.category || '-')}</TableCell>
                           <TableCell className="font-semibold">{item.quantity}</TableCell>
                           <TableCell className="text-sm text-muted-foreground">{item.zone || '-'}</TableCell>
                           <TableCell>
@@ -748,9 +887,9 @@ export default function InventoryManagement() {
                     <div className="text-3xl font-bold text-blue-600 dark:text-blue-400">{stats.detection_statistics.blue_boxes_detected}</div>
                     <p className="text-sm text-muted-foreground mt-2">Blue Boxes Detected</p>
                   </div>
-                  <div className="text-center p-4 bg-slate-500/10 border border-slate-500/30 rounded-lg">
-                    <div className="text-3xl font-bold text-slate-700 dark:text-slate-300">{stats.detection_statistics.black_boxes_detected}</div>
-                    <p className="text-sm text-muted-foreground mt-2">Black Boxes Detected</p>
+                  <div className="text-center p-4 bg-amber-500/10 border border-amber-500/30 rounded-lg">
+                    <div className="text-3xl font-bold text-amber-700 dark:text-amber-300">{stats.detection_statistics.bottles_detected}</div>
+                    <p className="text-sm text-muted-foreground mt-2">Bottles Detected</p>
                   </div>
                 </div>
               </CardContent>
@@ -760,13 +899,13 @@ export default function InventoryManagement() {
             <Card>
               <CardHeader>
                 <CardTitle className="text-xl font-bold">Warehouse Statistics</CardTitle>
-                <CardDescription>Current stock levels by box color</CardDescription>
+                <CardDescription>Current stock levels by item type</CardDescription>
               </CardHeader>
               <CardContent>
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-6">
                   <div className="text-center p-4 border-2 border-blue-200 rounded-lg">
                     <div className="text-3xl font-bold text-blue-600">{stats.warehouse_statistics.total_in_warehouse}</div>
-                    <p className="text-sm text-muted-foreground mt-2">Total Boxes in Warehouse</p>
+                    <p className="text-sm text-muted-foreground mt-2">Total Objects in Warehouse</p>
                   </div>
                   <div className="text-center p-4 border-2 border-red-500/30 bg-red-500/10 rounded-lg">
                     <div className="text-3xl font-bold text-red-600 dark:text-red-400">{stats.warehouse_statistics.red_boxes_in_warehouse}</div>
@@ -777,8 +916,8 @@ export default function InventoryManagement() {
                     <p className="text-sm text-muted-foreground mt-2">Blue Boxes</p>
                   </div>
                   <div className="text-center p-4 border-2 border-border bg-muted rounded-lg">
-                    <div className="text-3xl font-bold text-foreground">{stats.warehouse_statistics.black_boxes_in_warehouse}</div>
-                    <p className="text-sm text-muted-foreground mt-2">Black Boxes</p>
+                    <div className="text-3xl font-bold text-amber-700 dark:text-amber-300">{stats.warehouse_statistics.bottles_in_warehouse}</div>
+                    <p className="text-sm text-muted-foreground mt-2">Bottles</p>
                   </div>
                 </div>
               </CardContent>
@@ -790,7 +929,7 @@ export default function InventoryManagement() {
                 <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
                   <div>
                     <CardTitle className="text-xl font-bold">General Statistics</CardTitle>
-                    <CardDescription>Time-based box movement analytics</CardDescription>
+                    <CardDescription>Time-based object movement analytics</CardDescription>
                   </div>
                   <div className="flex gap-2">
                     <Button
@@ -824,7 +963,7 @@ export default function InventoryManagement() {
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                       <div className="space-y-4">
                         <h3 className="text-lg font-semibold text-blue-600 dark:text-blue-400 flex items-center gap-2">
-                          📥 Boxes Entering Warehouse
+                          📥 Objects Entering Warehouse
                         </h3>
                         <div className="grid grid-cols-2 gap-4">
                           <div className="bg-red-500/10 border border-red-500/30 p-4 rounded-lg">
@@ -836,8 +975,8 @@ export default function InventoryManagement() {
                             <p className="text-xs text-muted-foreground mt-1">Blue Boxes</p>
                           </div>
                           <div className="bg-muted border border-border p-4 rounded-lg">
-                            <div className="text-2xl font-bold text-foreground">{generalStats.entering.black_boxes}</div>
-                            <p className="text-xs text-muted-foreground mt-1">Black Boxes</p>
+                            <div className="text-2xl font-bold text-amber-700 dark:text-amber-300">{generalStats.entering.bottles}</div>
+                            <p className="text-xs text-muted-foreground mt-1">Bottles</p>
                           </div>
                           <div className="bg-blue-500/15 border-2 border-blue-500/40 p-4 rounded-lg">
                             <div className="text-2xl font-bold text-blue-600 dark:text-blue-400">{generalStats.entering.total}</div>
@@ -848,7 +987,7 @@ export default function InventoryManagement() {
 
                       <div className="space-y-4">
                         <h3 className="text-lg font-semibold text-green-600 dark:text-green-400 flex items-center gap-2">
-                          📤 Boxes Exiting Warehouse
+                          📤 Objects Exiting Warehouse
                         </h3>
                         <div className="grid grid-cols-2 gap-4">
                           <div className="bg-red-500/10 border border-red-500/30 p-4 rounded-lg">
@@ -860,8 +999,8 @@ export default function InventoryManagement() {
                             <p className="text-xs text-muted-foreground mt-1">Blue Boxes</p>
                           </div>
                           <div className="bg-muted border border-border p-4 rounded-lg">
-                            <div className="text-2xl font-bold text-foreground">{generalStats.exiting.black_boxes}</div>
-                            <p className="text-xs text-muted-foreground mt-1">Black Boxes</p>
+                            <div className="text-2xl font-bold text-amber-700 dark:text-amber-300">{generalStats.exiting.bottles}</div>
+                            <p className="text-xs text-muted-foreground mt-1">Bottles</p>
                           </div>
                           <div className="bg-green-500/15 border-2 border-green-500/40 p-4 rounded-lg">
                             <div className="text-2xl font-bold text-green-600 dark:text-green-400">{generalStats.exiting.total}</div>
@@ -920,15 +1059,15 @@ export default function InventoryManagement() {
             <div className="p-6">
               <div className="flex items-center justify-between mb-4">
                 <div>
-                  <h2 className="text-2xl font-bold text-foreground">{selectedObject.object_id}</h2>
+                  <h2 className="text-2xl font-bold text-foreground">{displayObjectId(selectedObject.object_id)}</h2>
                   {selectedObject.object_type && (
                     <span className={`inline-block mt-2 px-3 py-1 rounded-full text-xs font-semibold ${
-                      selectedObject.object_type === 'red_box' ? 'bg-red-100 text-red-800' :
-                      selectedObject.object_type === 'blue_box' ? 'bg-blue-100 text-blue-800' :
-                      selectedObject.object_type === 'black_box' ? 'bg-slate-500/20 text-slate-700 dark:text-slate-300' :
+                      normalizeObjectType(selectedObject.object_type) === 'red_box' ? 'bg-red-100 text-red-800' :
+                      normalizeObjectType(selectedObject.object_type) === 'blue_box' ? 'bg-blue-100 text-blue-800' :
+                      normalizeObjectType(selectedObject.object_type) === 'bottle' ? 'bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300' :
                       'bg-gray-100 text-gray-800'
                     }`}>
-                      {selectedObject.object_type?.replace('_', ' ').toUpperCase()}
+                      {displayObjectType(selectedObject.object_type)}
                     </span>
                   )}
                 </div>
@@ -946,7 +1085,7 @@ export default function InventoryManagement() {
               <div className="mb-6">
                 <img
                   src={`${API_HOST}${selectedObject.photo_url}`}
-                  alt={selectedObject.object_id}
+                  alt={displayObjectId(selectedObject.object_id)}
                   className="w-full h-64 object-contain bg-muted rounded"
                   onError={(e) => {
                     e.currentTarget.src = 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" width="400" height="300"%3E%3Crect fill="%23ddd" width="400" height="300"/%3E%3Ctext fill="%23999" x="50%25" y="50%25" dominant-baseline="middle" text-anchor="middle"%3EImage Not Available%3C/text%3E%3C/svg%3E';
@@ -959,7 +1098,7 @@ export default function InventoryManagement() {
                 <div className="grid grid-cols-2 gap-4">
                   <div>
                     <p className="text-sm text-muted-foreground">Object ID</p>
-                    <p className="font-semibold text-foreground">{selectedObject.object_id}</p>
+                    <p className="font-semibold text-foreground">{displayObjectId(selectedObject.object_id)}</p>
                   </div>
                   <div>
                     <p className="text-sm text-muted-foreground">Forklift</p>

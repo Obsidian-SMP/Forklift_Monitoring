@@ -9,6 +9,7 @@ from app.models import (
     InventoryTransaction, Forklift, ForkliftLocation, AlertEvent
 )
 import json
+from app.utils.object_types import display_object_id, normalize_object_type
 
 class AlertsService:
     """Service for generating and managing warehouse alerts"""
@@ -50,6 +51,11 @@ class AlertsService:
             'severity': 'high',
             'category': 'inventory'
         },
+        'inventory_full': {
+            'description': 'Warehouse inventory reached capacity',
+            'severity': 'high',
+            'category': 'inventory'
+        },
         'item_added': {
             'description': 'New item added to inventory',
             'severity': 'low',
@@ -79,16 +85,25 @@ class AlertsService:
         ).order_by(DetectedObject.detection_timestamp.desc())
         
         for obj in recent_objects:
+            object_id = display_object_id(obj.object_id)
+            object_type = normalize_object_type(obj.object_type)
+            object_name = (
+                object_type.replace('_', ' ').title()
+                if object_type
+                else 'Object'
+            )
+
             # New detection alert
             alerts.append({
-                'id': f"alert-obj-{obj.object_id}",
+                'id': f"alert-obj-{object_id}",
                 'type': 'inventory_detected',
                 'severity': 'info',
-                'message': f"Object {obj.object_id} detected on forklift {obj.forklift_id}",
-                'source': obj.object_id,
+                'message': f"{object_name} detected on forklift {obj.forklift_id}",
+                'source': object_id,
                 'timestamp': obj.detection_timestamp.isoformat(),
                 'metadata': {
-                    'object_id': obj.object_id,
+                    'object_id': object_id,
+                    'object_type': object_type,
                     'forklift_id': obj.forklift_id,
                     'confidence_score': float(obj.confidence_score) if obj.confidence_score else 0,
                     'position': {
@@ -101,11 +116,11 @@ class AlertsService:
             # Low confidence alert
             if obj.confidence_score and obj.confidence_score < 0.75:
                 alerts.append({
-                    'id': f"alert-conf-{obj.object_id}",
+                    'id': f"alert-conf-{object_id}",
                     'type': 'low_detection_confidence',
                     'severity': 'medium',
-                    'message': f"Low confidence ({obj.confidence_score*100:.1f}%) for object {obj.object_id}",
-                    'source': obj.object_id,
+                    'message': f"Low confidence ({obj.confidence_score*100:.1f}%) for {object_name.lower()}",
+                    'source': object_id,
                     'timestamp': obj.detection_timestamp.isoformat(),
                     'metadata': {'confidence_score': float(obj.confidence_score)}
                 })
@@ -113,11 +128,11 @@ class AlertsService:
             # Location mismatch alert
             if obj.is_mismatch_flagged == 'true':
                 alerts.append({
-                    'id': f"alert-mismatch-{obj.object_id}",
+                    'id': f"alert-mismatch-{object_id}",
                     'type': 'inventory_mismatch',
                     'severity': 'high',
                     'message': f"Location mismatch: {obj.location_mismatch}",
-                    'source': obj.object_id,
+                    'source': object_id,
                     'timestamp': obj.detection_timestamp.isoformat(),
                     'metadata': {'mismatch_details': obj.location_mismatch}
                 })
@@ -160,13 +175,20 @@ class AlertsService:
         return alerts
     
     @staticmethod
-    def get_inventory_alerts(low_stock_threshold=10):
+    def get_inventory_alerts(
+        low_stock_threshold=3,
+        warehouse_capacity=30,
+        inventory_items=None,
+    ):
         """Generate alerts from inventory levels"""
         alerts = []
-        
-        inventory_items = Inventory.select()
+        if inventory_items is None:
+            inventory_items = Inventory.select()
+        inventory_items = list(inventory_items)
         
         for item in inventory_items:
+            display_item_id = display_object_id(item.item_id)
+
             # Low stock alert
             if item.quantity <= low_stock_threshold and item.quantity > 0:
                 alerts.append({
@@ -174,7 +196,7 @@ class AlertsService:
                     'type': 'low_inventory',
                     'severity': 'medium',
                     'message': f"Low inventory: {item.item_name} ({item.quantity} remaining)",
-                    'source': item.item_id,
+                    'source': display_item_id,
                     'timestamp': item.last_updated.isoformat(),
                     'metadata': {
                         'item_id': item.item_id,
@@ -185,13 +207,13 @@ class AlertsService:
                 })
             
             # Out of stock alert
-            if item.quantity == 0:
+            if item.quantity <= 0:
                 alerts.append({
                     'id': f"alert-oos-{item.item_id}",
                     'type': 'out_of_stock',
                     'severity': 'high',
                     'message': f"Out of stock: {item.item_name}",
-                    'source': item.item_id,
+                    'source': display_item_id,
                     'timestamp': item.last_updated.isoformat(),
                     'metadata': {
                         'item_id': item.item_id,
@@ -200,6 +222,24 @@ class AlertsService:
                     }
                 })
         
+        total_quantity = sum(item.quantity for item in inventory_items)
+        if total_quantity >= warehouse_capacity:
+            alerts.append({
+                'id': 'alert-inventory-full',
+                'type': 'inventory_full',
+                'severity': 'high',
+                'message': (
+                    f'Warehouse inventory full: {total_quantity}/'
+                    f'{warehouse_capacity} total units'
+                ),
+                'source': 'warehouse',
+                'timestamp': datetime.utcnow().isoformat(),
+                'metadata': {
+                    'total_quantity': total_quantity,
+                    'warehouse_capacity': warehouse_capacity,
+                }
+            })
+
         return alerts
     
     @staticmethod
@@ -282,7 +322,8 @@ class AlertsService:
         
         try:
             all_alerts.extend(AlertsService.get_inventory_alerts(
-                filters.get('low_stock_threshold', 10)
+                filters.get('low_stock_threshold', 3),
+                filters.get('warehouse_capacity', 30),
             ))
         except Exception as e:
             print(f"Error getting inventory alerts: {e}")

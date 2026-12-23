@@ -52,6 +52,10 @@ All YOLO models have been removed and replaced with your custom `my_model.pt`:
 4. `ponds`
 5. `red_box`
 
+In the application, detections from the model's `black_box` class are normalized
+to **Bottle** and grouped with the model's `bottle` detections in inventory and
+warehouse statistics. The model weights and their class indices remain unchanged.
+
 ### Validation Results ✅
 
 ```

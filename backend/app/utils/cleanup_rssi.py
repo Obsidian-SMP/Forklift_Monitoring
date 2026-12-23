@@ -1,12 +1,14 @@
 
 import os
+import logging
 from app.models.database import init_db
 # Set the correct path to your SQLite DB
 DB_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "warehouse_iot.db")
-init_db(DB_PATH)
 
 from app.models.ble_rssi import BLERSSIData
 from peewee import fn
+
+logger = logging.getLogger(__name__)
 
 # For each gateway, keep only the latest 25 RSSI values, delete the rest
 def cleanup_old_rssi():
@@ -31,8 +33,14 @@ def cleanup_old_rssi():
         deleted = delete_query.execute()
         total_deleted += deleted
         if deleted:
-            print(f"Deleted {deleted} old RSSI records for gateway {gw.gateway_id}")
-    print(f"Total deleted: {total_deleted}")
+            logger.info(
+                "Pruned old RSSI records gateway_id=%s deleted=%d",
+                gw.gateway_id,
+                deleted
+            )
+    if total_deleted:
+        logger.info("RSSI cleanup complete deleted=%d", total_deleted)
 
 if __name__ == "__main__":
+    init_db(DB_PATH)
     cleanup_old_rssi()

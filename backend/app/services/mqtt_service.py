@@ -79,7 +79,7 @@ class MQTTService:
         """Callback when message is received"""
         try:
             topic = msg.topic
-            logger.info(f"Received message on topic: {topic}")
+            logger.debug("Received message on topic: %s", topic)
             
             # Route message based on topic
             if 'environment/data' in topic:
@@ -116,10 +116,12 @@ class MQTTService:
             # Broadcast to WebSocket
             broadcast_update(self.socketio, 'warehouse_sensor', {
                 **sensor.to_dict(),
-                'alerts': alerts
-            })
+                'alerts': alerts,
+                'status': 'success',
+                'source': 'mqtt',
+            }, room='warehouse_environment')
             
-            logger.info(f"Saved warehouse sensor data: {data}")
+            logger.debug("Saved warehouse sensor data")
             
         except Exception as e:
             logger.error(f"Error handling warehouse sensor: {e}")
@@ -144,7 +146,7 @@ class MQTTService:
             # Broadcast to WebSocket
             broadcast_update(self.socketio, 'forklift_status', forklift.to_dict())
             
-            logger.info(f"Updated forklift data: {forklift_id}")
+            logger.debug("Updated forklift data: %s", forklift_id)
             
         except Exception as e:
             logger.error(f"Error handling forklift data: {e}")
@@ -171,7 +173,7 @@ class MQTTService:
             # Broadcast to WebSocket for live tracking
             broadcast_update(self.socketio, 'forklift_location', location.to_dict())
             
-            logger.info(f"Saved GPS location for {forklift_id}")
+            logger.debug("Saved GPS location for %s", forklift_id)
             
         except Exception as e:
             logger.error(f"Error handling GPS data: {e}")
@@ -204,7 +206,11 @@ class MQTTService:
                     'alert': 'Excessive vibration detected'
                 })
             
-            logger.info(f"Saved vibration data for {forklift_id}, magnitude: {magnitude:.2f}")
+            logger.debug(
+                "Saved vibration data for %s, magnitude=%.2f",
+                forklift_id,
+                magnitude
+            )
             
         except Exception as e:
             logger.error(f"Error handling vibration data: {e}")
@@ -230,7 +236,7 @@ class MQTTService:
             
             image_url = f"/uploads/images/{filename}"
             
-            logger.info(f"Saved camera image for {forklift_id}: {filename}")
+            logger.debug("Saved camera image for %s: %s", forklift_id, filename)
             
         except Exception as e:
             logger.error(f"Error handling camera data: {e}")
@@ -239,7 +245,7 @@ class MQTTService:
         """Publish message to MQTT topic"""
         try:
             self.client.publish(topic, json.dumps(payload))
-            logger.info(f"Published to {topic}: {payload}")
+            logger.debug("Published MQTT message to %s", topic)
         except Exception as e:
             logger.error(f"Error publishing message: {e}")
 

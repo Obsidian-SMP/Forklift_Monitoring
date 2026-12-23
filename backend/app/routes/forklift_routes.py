@@ -1,10 +1,12 @@
 from flask import Blueprint, jsonify, request
 from datetime import datetime, timedelta
+import logging
 import os
 
 from app.models import Forklift, ForkliftLocation
 
 forklift_bp = Blueprint('forklift', __name__)
+logger = logging.getLogger(__name__)
 _LAST_CAMERA_DB_UPDATE = {}
 _CAMERA_DB_UPDATE_INTERVAL = timedelta(seconds=10)
 
@@ -202,9 +204,16 @@ def upload_image(forklift_id):
                     'client_ip': client_ip
                 })
         except Exception as e:
-            print(f"[AI] Could not queue for detection: {e}")
+            print(f"AI: Could not queue for detection: {e}")
         
-        print(f"[ESP32-CAM] Image from {forklift_id} ({client_ip}): {filename} ({file_size} bytes) - AI: {'Queued' if ai_queued else 'Skipped'}")
+        logger.debug(
+            "ESP32-CAM image received from %s (%s): %s (%d bytes), AI %s",
+            forklift_id,
+            client_ip,
+            filename,
+            file_size,
+            'queued' if ai_queued else 'skipped',
+        )
         
         return jsonify({
             'status': 'success',

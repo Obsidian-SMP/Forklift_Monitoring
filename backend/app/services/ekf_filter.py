@@ -52,6 +52,7 @@ class ExtendedKalmanFilter:
         self.initialized = False
         self.prediction_count = 0
         self.update_count = 0
+        self.last_measurement_accepted = False
     
     def predict(self, dt=None):
         """
@@ -92,6 +93,7 @@ class ExtendedKalmanFilter:
             measured_y: Measured Y position from trilateration
             measurement_accuracy: Estimated accuracy of measurement (meters)
         """
+        self.last_measurement_accepted = False
         if not self.initialized:
             # First measurement: initialize state
             self.x[0] = measured_x
@@ -99,6 +101,7 @@ class ExtendedKalmanFilter:
             self.x[2] = 0.0  # Unknown velocity initially
             self.x[3] = 0.0
             self.initialized = True
+            self.last_measurement_accepted = True
             self.last_update_time = datetime.utcnow()
             self.update_count += 1
             return self.x
@@ -110,9 +113,14 @@ class ExtendedKalmanFilter:
             [0, 1, 0, 0]   # Measure py
         ])
         
-        # Adaptive measurement noise based on trilateration accuracy
-        # Better accuracy = lower noise = trust measurement more
-        R_adaptive = self.R * (measurement_accuracy / 2.0)
+        # Range residuals are not a direct estimate of position error; retain a
+        # minimum noise floor so an apparently low residual cannot cause jumps.
+        accuracy = float(measurement_accuracy)
+        if not np.isfinite(accuracy):
+            accuracy = 3.0
+        accuracy = min(max(accuracy, 1.5), 15.0)
+        noise_scale = max(1.0, (accuracy / 3.0) ** 2)
+        R_adaptive = self.R * noise_scale
         
         # Innovation (measurement residual): y = z - H*x
         z = np.array([measured_x, measured_y])
@@ -121,8 +129,14 @@ class ExtendedKalmanFilter:
         # Innovation covariance: S = H*P*H^T + R
         S = H @ self.P @ H.T + R_adaptive
         
-        # Kalman gain: K = P*H^T*S^-1
+        # Reject unlikely jumps before they can corrupt the tracked velocity.
         try:
+            mahalanobis_squared = float(y.T @ np.linalg.solve(S, y))
+            if mahalanobis_squared > 16.0:
+                self.update_count += 1
+                self.last_update_time = datetime.utcnow()
+                return self.x
+
             K = self.P @ H.T @ np.linalg.inv(S)
         except np.linalg.LinAlgError:
             # Singular matrix, skip update
@@ -133,10 +147,15 @@ class ExtendedKalmanFilter:
         # Update state: x = x + K*y
         self.x = self.x + K @ y
         
-        # Update covariance: P = (I - K*H)*P
+        # Joseph form preserves a symmetric, positive covariance under rounding.
         I = np.eye(4)
-        self.P = (I - K @ H) @ self.P
+        residual_transform = I - K @ H
+        self.P = (
+            residual_transform @ self.P @ residual_transform.T
+            + K @ R_adaptive @ K.T
+        )
         
+        self.last_measurement_accepted = True
         self.update_count += 1
         self.last_update_time = datetime.utcnow()
         
@@ -192,6 +211,7 @@ class ExtendedKalmanFilter:
         self.initialized = False
         self.prediction_count = 0
         self.update_count = 0
+        self.last_measurement_accepted = False
         self.last_update_time = None
         self.last_prediction_time = None
     

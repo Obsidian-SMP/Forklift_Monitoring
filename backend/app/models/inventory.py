@@ -123,7 +123,7 @@ class DetectedObject(Model):
     """Model for objects detected via camera in the warehouse"""
     
     object_id = CharField(unique=True, index=True)  # object-001, object-002, etc.
-    object_type = CharField(null=True, index=True)  # black_box, blue_box, red_box
+    object_type = CharField(null=True, index=True)  # bottle, blue_box, red_box
     forklift_id = CharField(null=True, index=True)
     camera_id = CharField(null=True)
     

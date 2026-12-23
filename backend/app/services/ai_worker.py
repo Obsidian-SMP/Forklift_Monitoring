@@ -11,6 +11,7 @@ from datetime import datetime
 import logging
 import cv2
 import numpy as np
+from app.utils.object_types import normalize_object_type
 
 logger = logging.getLogger(__name__)
 
@@ -54,7 +55,7 @@ class AIDetectionWorker:
         """Load custom YOLO model optimized for Raspberry Pi"""
         if not YOLO_AVAILABLE:
             logger.error("Ultralytics not installed. Cannot load YOLO model.")
-            print("[AI] ERROR: Ultralytics not installed")
+            print("AI: ERROR: Ultralytics not installed")
             self.model = None
             return
         
@@ -70,22 +71,29 @@ class AIDetectionWorker:
             
             if os.path.exists(model_path):
                 logger.info(f"Loading custom model: {model_name}...")
-                print(f"[AI] Loading custom model: {model_name}...")
+                print(f"AI: Loading custom model: {model_name}...")
                 self.model = YOLO(model_path)
                 self.model_type = model_name
                 self.classes = list(self.model.names.values())
+                display_classes = list(dict.fromkeys(
+                    normalize_object_type(class_name)
+                    for class_name in self.classes
+                ))
                 logger.info(f"✓ {model_name} loaded with {len(self.classes)} classes")
-                print(f"[AI] ✓ {model_name} loaded with {len(self.classes)} classes: {', '.join(self.classes)}")
+                print(
+                    f"AI: ✓ {model_name} loaded with {len(self.classes)} classes: "
+                    f"{', '.join(display_classes)}"
+                )
             else:
                 logger.error(f"Model not found: {model_path}")
-                print(f"[AI] ERROR: Model not found: {model_path}")
-                print(f"[AI] Please ensure {model_name} is placed in {yolo_dir}/")
+                print(f"AI: ERROR: Model not found: {model_path}")
+                print(f"AI: Please ensure {model_name} is placed in {yolo_dir}/")
                 self.model = None
                 self.model_type = None
             
         except Exception as e:
             logger.error(f"Failed to load YOLO model: {e}")
-            print(f"[AI] ERROR: Failed to load model: {e}")
+            print(f"AI: ERROR: Failed to load model: {e}")
             import traceback
             traceback.print_exc()
             self.model = None
@@ -93,12 +101,12 @@ class AIDetectionWorker:
     def start(self):
         """Start the background worker thread"""
         if not self.model:
-            logger.warning("[AI] Worker not started - No YOLO model loaded")
-            print("[AI] Worker not started - No YOLO model loaded")
+            logger.warning("AI: Worker not started - no YOLO model loaded")
+            print("AI: Worker not started - no YOLO model loaded")
             return
         
-        logger.info("[AI] Starting worker thread...")
-        print("[AI] Starting worker thread...")
+        logger.info("AI: Starting worker thread...")
+        print("AI: Starting worker thread...")
         self.running = True
         self.worker_thread = threading.Thread(target=self._process_loop, daemon=True)
         self.worker_thread.start()
@@ -164,7 +172,7 @@ class AIDetectionWorker:
             })
             return True
         except queue.Full:
-            logger.warning(f"AI queue full - skipping image from {forklift_id}")
+            logger.debug("AI queue full - skipping image from %s", forklift_id)
             return False
 
     def queue_image_bytes(self, image_bytes, forklift_id, metadata=None):
@@ -192,19 +200,19 @@ class AIDetectionWorker:
             })
             return True
         except queue.Full:
-            logger.warning(f"AI queue full - skipping image from {forklift_id}")
+            logger.debug("AI queue full - skipping image from %s", forklift_id)
             return False
     
     def _process_loop(self):
         """Background processing loop"""
-        logger.info("[AI] Detection processing loop started - waiting for images...")
-        print("[AI] Detection processing loop started - waiting for images...")
+        logger.info("AI: Detection processing loop started - waiting for images...")
+        print("AI: Detection processing loop started - waiting for images...")
         
         while self.running:
             try:
                 # Wait up to 1 second for an image
                 task = self.image_queue.get(timeout=1.0)
-                logger.info(f"[AI] Got image from queue: {task.get('filepath')}")
+                logger.debug(f"AI: Got image from queue: {task.get('filepath')}")
                 
                 # Process the image
                 self._process_image(task)
@@ -212,8 +220,8 @@ class AIDetectionWorker:
             except queue.Empty:
                 continue
             except Exception as e:
-                logger.error(f"[AI] Error in processing loop: {e}")
-                print(f"[AI] Error in processing loop: {e}")
+                logger.error(f"AI: Error in processing loop: {e}")
+                print(f"AI: Error in processing loop: {e}")
                 import traceback
                 traceback.print_exc()
                 time.sleep(1)
@@ -249,14 +257,14 @@ class AIDetectionWorker:
             processing_time = time.time() - start_time
             
             if detected_objects:
-                logger.info(f"[AI] {forklift_id}: Detected {len(detected_objects)} objects in {processing_time:.2f}s")
+                logger.debug(f"AI: {forklift_id}: Detected {len(detected_objects)} objects in {processing_time:.2f}s")
                 for obj in detected_objects:
                     logger.info(f"  - {obj['name']} ({obj['confidence']:.2%})")
                 
                 # Add to inventory automatically
                 self._add_to_inventory(detected_objects, forklift_id, image)
             else:
-                logger.debug(f"[AI] {forklift_id}: No objects detected ({processing_time:.2f}s)")
+                logger.debug(f"AI: {forklift_id}: No objects detected ({processing_time:.2f}s)")
             
             # Store results
             task['metadata']['ai_results'] = {
@@ -301,7 +309,7 @@ class AIDetectionWorker:
                     
                     class_id = int(box.cls[0])
                     confidence = float(box.conf[0])
-                    class_name = self.classes[class_id]
+                    class_name = normalize_object_type(self.classes[class_id])
                     
                     # Filter if class list is defined (empty list = detect all)
                     if not allowed_classes or class_id in allowed_classes:
@@ -330,7 +338,7 @@ class AIDetectionWorker:
             os.makedirs(upload_folder, exist_ok=True)
             
             for obj in detected_objects:
-                obj_name = obj['name']
+                obj_name = normalize_object_type(obj['name'])
                 confidence = obj['confidence']
                 bbox = obj['bbox']
                 
@@ -360,22 +368,22 @@ class AIDetectionWorker:
                 annotated_filename = f"{object_id}_{timestamp}.jpg"
                 annotated_path = os.path.join(upload_folder, annotated_filename)
                 
-                logger.info(f"[AI] Attempting to save: {annotated_path}")
+                logger.debug(f"AI: Attempting to save: {annotated_path}")
                 success = cv2.imwrite(annotated_path, img)
                 
                 if not success:
-                    logger.error(f"[AI] cv2.imwrite failed for: {annotated_path}")
+                    logger.error(f"AI: cv2.imwrite failed for: {annotated_path}")
                     continue
                 else:
-                    logger.info(f"[AI] cv2.imwrite SUCCESS: {annotated_path}")
+                    logger.debug(f"AI: cv2.imwrite succeeded: {annotated_path}")
                 
                 # Verify file was created
                 if not os.path.exists(annotated_path):
-                    logger.error(f"[AI] File verification FAILED: {annotated_path}")
+                    logger.error(f"AI: File verification failed: {annotated_path}")
                     continue
                 else:
                     file_size = os.path.getsize(annotated_path)
-                    logger.info(f"[AI] File verified: {annotated_path} ({file_size} bytes)")
+                    logger.debug(f"AI: File verified: {annotated_path} ({file_size} bytes)")
                 
                 # Format description
                 bbox_area = bbox[2] * bbox[3]  # width * height
@@ -384,7 +392,7 @@ class AIDetectionWorker:
                 # Save to database with object_type
                 DetectedObject.create(
                     object_id=object_id,
-                    object_type=obj_name,  # Set the object type (red_box, blue_box, black_box, etc.)
+                    object_type=obj_name,
                     forklift_id=forklift_id,
                     photo_url=f"/uploads/images/{annotated_filename}",
                     position_x=0,
@@ -395,7 +403,7 @@ class AIDetectionWorker:
                     notes=notes
                 )
                 
-                logger.info(f"[AI] ✓ Added {object_id} to inventory (image: {annotated_filename})")
+                logger.debug(f"AI: Added {object_id} to inventory (image: {annotated_filename})")
             
         except Exception as e:
             logger.error(f"Error adding to inventory: {e}")
@@ -425,7 +433,7 @@ def init_ai_worker(app):
     """Initialize the global AI worker"""
     global ai_worker
     
-    print("[AI] Initializing AI worker (optimized for Raspberry Pi)...")
+    print("Initializing AI worker (optimized for Raspberry Pi)...")
     process_every_n = app.config.get('AI_PROCESS_EVERY_N', 1)
     queue_priority = app.config.get('AI_QUEUE_PRIORITY', 'latest')
     
@@ -435,14 +443,14 @@ def init_ai_worker(app):
     )
     
     if ai_worker.model:
-        print(f"[AI] ✓ {ai_worker.model_type} model loaded successfully with {len(ai_worker.classes)} classes")
-        print(f"[AI] ✓ Confidence threshold: {app.config.get('AI_CONFIDENCE', 0.65)}")
-        print(f"[AI] ✓ Input size: {app.config.get('AI_INPUT_SIZE', 416)}x{app.config.get('AI_INPUT_SIZE', 416)}")
-        print(f"[AI] ✓ Processing: every frame (queue mode: {queue_priority})")
-        print(f"[AI] ✓ Image compression: {app.config.get('IMAGE_COMPRESSION_QUALITY', 75)}% quality")
+        print(f"✓ {ai_worker.model_type} model loaded successfully with {len(ai_worker.classes)} classes")
+        print(f"✓ Confidence threshold: {app.config.get('AI_CONFIDENCE', 0.65)}")
+        print(f"✓ Input size: {app.config.get('AI_INPUT_SIZE', 416)}x{app.config.get('AI_INPUT_SIZE', 416)}")
+        print(f"✓ Processing: every frame (queue mode: {queue_priority})")
+        print(f"✓ Image compression: {app.config.get('IMAGE_COMPRESSION_QUALITY', 75)}% quality")
         ai_worker.start()
     else:
-        print("[AI] WARNING: YOLO model not loaded, AI detection disabled")
+        print("WARNING: YOLO model not loaded, AI detection disabled")
     
     return ai_worker
 

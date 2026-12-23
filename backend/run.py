@@ -1,10 +1,12 @@
-from app import create_app, socketio
-from app.config import Config
+import logging
 import os
 import sys
 import threading
 import time
 import gc
+
+from app import create_app, socketio
+from app.config import Config
 
 # Optimize for Raspberry Pi
 os.environ['PYTORCH_ENABLE_MPS_FALLBACK'] = '1'  # Fallback for unsupported ops
@@ -60,11 +62,12 @@ def cleanup_old_images():
                         
                         # Custom model classes (your trained model's classes)
                         custom_classes = [
-                            'black_box', 'blue_box', 'bottle', 'ponds', 'red_box'
+                            'blue_box', 'bottle', 'ponds', 'red_box'
                         ]
+                        legacy_classes = ['black_box']
                         
                         # Check if filename starts with "classname-" pattern
-                        for class_name in custom_classes:
+                        for class_name in custom_classes + legacy_classes:
                             if filename.startswith(f"{class_name}-"):
                                 is_ai_detection = True
                                 kept_count += 1
@@ -94,6 +97,16 @@ def cleanup_old_images():
         except Exception as e:
             print(f"[CLEANUP] Error: {e}")
 
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s | %(levelname)-8s | %(name)s | %(message)s',
+    datefmt='%Y-%m-%d %H:%M:%S'
+)
+logging.getLogger('werkzeug').setLevel(logging.WARNING)
+logging.getLogger('twilio').setLevel(logging.WARNING)
+logging.getLogger('smtplib').setLevel(logging.WARNING)
+logging.getLogger('app.services.ai_worker').setLevel(logging.WARNING)
+
 app = create_app()
 
 # Initialize AI worker
@@ -103,12 +116,12 @@ def init_ai():
         from app.services.ai_worker import init_ai_worker
         worker = init_ai_worker(app)
         if worker and worker.model:
-            print("[AI] Background AI detection worker initialized")
+            print("Background AI detection worker initialized")
             print(f"    Model: {worker.model_type} ({len(worker.classes)} classes)")
         else:
-            print("[AI] AI detection disabled (No YOLO model available)")
+            print("AI detection disabled (no YOLO model available)")
     except Exception as e:
-        print(f"[AI] Could not initialize AI worker: {e}")
+        print(f"Could not initialize AI worker: {e}")
         import traceback
         traceback.print_exc()
 
@@ -135,8 +148,8 @@ if __name__ == '__main__':
     print("  ✓ ESP32-CAM Image Upload")
     print("  ✓ AI Object Detection (Custom YOLO model, optimized for RPi)")
     print("  ✓ Image Cleanup (every 2 minutes)")
-    print("  ✓ BLE/WiFi Position Tracking")
-    print("  ✓ DHT11 Temperature/Humidity")
+    print("  ✓ BLE/WiFi Position Tracking (on-demand)")
+    print("  ✓ DHT telemetry (Raspberry Pi/MQTT)")
     print("  ✓ Vibration Monitoring")
     print("\n" + "="*60)
     print("🚀 Server Starting...")
@@ -144,14 +157,6 @@ if __name__ == '__main__':
     
     # Initialize AI worker
     init_ai()
-    
-    # Start DHT sensor background service
-    try:
-        from app.services.dht_background_service import init_dht_background_service
-        init_dht_background_service(app)
-        print("[DHT] DHT sensor background service started (reads every 60 seconds)\n")
-    except Exception as e:
-        print(f"[DHT] Warning: Could not start DHT background service: {e}\n")
     
     # Start image cleanup thread
     cleanup_thread = threading.Thread(target=cleanup_old_images, daemon=True)

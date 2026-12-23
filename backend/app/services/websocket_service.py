@@ -3,9 +3,9 @@ import logging
 logger = logging.getLogger(__name__)
 
 
-def broadcast_update(socketio, event, data):
+def broadcast_update(socketio, event, data, room=None):
     """
-    Broadcast real-time update to all connected WebSocket clients
+    Broadcast an update to connected clients or a specific room
     
     Args:
         socketio: SocketIO instance
@@ -13,7 +13,10 @@ def broadcast_update(socketio, event, data):
         data: Data to broadcast
     """
     try:
-        socketio.emit(event, data, namespace='/')
-        logger.info(f"Broadcasted {event} to WebSocket clients")
+        if room:
+            socketio.emit(event, data, namespace='/', to=room)
+        else:
+            socketio.emit(event, data, namespace='/')
+        logger.debug("Broadcasted %s to Socket.IO clients", event)
     except Exception as e:
         logger.error(f"Error broadcasting {event}: {e}")

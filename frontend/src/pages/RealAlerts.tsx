@@ -29,6 +29,7 @@ interface Alert {
 
 interface AlertSettings {
   low_stock_threshold: number;
+  warehouse_capacity: number;
   confidence_threshold: number;
   enabled_alerts: Record<string, boolean>;
   notification_channels: Record<string, boolean>;
@@ -37,6 +38,20 @@ interface AlertSettings {
     sms: string[];
   };
 }
+
+const displayLegacyBottleId = (value: string) =>
+  value.replace(/^black_box(?=-)/i, 'bottle');
+
+const displayAlertMetadata = (metadata: Record<string, unknown>) => {
+  const displayMetadata = { ...metadata };
+  for (const key of ['item_id', 'object_id']) {
+    const value = displayMetadata[key];
+    if (typeof value === 'string') {
+      displayMetadata[key] = displayLegacyBottleId(value);
+    }
+  }
+  return displayMetadata;
+};
 
 export default function RealAlerts() {
   const [alerts, setAlerts] = useState<Alert[]>([]);
@@ -596,7 +611,7 @@ export default function RealAlerts() {
                       </div>
                       {alert.metadata && (
                         <div className="text-xs text-muted-foreground mt-2 font-mono bg-muted/50 p-2 rounded">
-                          {JSON.stringify(alert.metadata, null, 2).split('\n').slice(0, 3).join(' ')}...
+                          {JSON.stringify(displayAlertMetadata(alert.metadata), null, 2).split('\n').slice(0, 3).join(' ')}...
                         </div>
                       )}
                     </div>

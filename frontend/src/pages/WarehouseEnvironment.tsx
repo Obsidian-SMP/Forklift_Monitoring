@@ -1,11 +1,10 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { DashboardLayout } from '@/components/layout/DashboardLayout';
 import { DashboardCard, DashboardGrid } from '@/components/dashboard/DashboardCard';
 import { StatusIndicator, getThresholdStatus } from '@/components/dashboard/StatusIndicator';
 import { Thermometer, Droplets } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { DHTSensorWidget } from '@/components/DHTSensorWidget';
-import { dhtService } from '@/services/api';
 import { 
   LineChart, 
   Line, 
@@ -21,6 +20,19 @@ import {
 import { Button } from '@/components/ui/button';
 
 type TimeRange = '1h' | '24h' | '7d';
+
+interface LiveSensorReading {
+  temperature: number | null;
+  humidity: number | null;
+  timestamp: string | null;
+}
+
+interface ChartReading {
+  time: string;
+  temperature: number;
+  humidity: number;
+  timestamp: string;
+}
 
 const formatTimeByRange = (timestamp: string, range: TimeRange) => {
   const date = new Date(timestamp);
@@ -48,15 +60,43 @@ const HUMIDITY_DANGER_LOW = 20;
 
 export default function WarehouseEnvironment() {
   const [timeRange, setTimeRange] = useState<TimeRange>('24h');
-  const [dhtData, setDhtData] = useState<any[]>([]);
+  const [dhtData, setDhtData] = useState<ChartReading[]>([]);
   const [loading, setLoading] = useState(true);
+
+  const handleLiveReading = useCallback((reading: LiveSensorReading) => {
+    if (
+      typeof reading.temperature !== 'number' ||
+      typeof reading.humidity !== 'number' ||
+      !reading.timestamp
+    ) {
+      return;
+    }
+
+    const chartReading: ChartReading = {
+      time: formatTimeByRange(reading.timestamp, timeRange),
+      temperature: Number(reading.temperature.toFixed(1)),
+      humidity: Number(reading.humidity.toFixed(1)),
+      timestamp: reading.timestamp,
+    };
+
+    setDhtData((currentData) => {
+      const existingIndex = currentData.findIndex(
+        (item) => item.timestamp === chartReading.timestamp
+      );
+      if (existingIndex >= 0) {
+        const updatedData = [...currentData];
+        updatedData[existingIndex] = chartReading;
+        return updatedData;
+      }
+      return [...currentData, chartReading].slice(-1000);
+    });
+    setLoading(false);
+  }, [timeRange]);
   
   // Fetch DHT data from API
   useEffect(() => {
     const fetchDHTHistory = async () => {
       try {
-        setLoading(true);
-        
         // Calculate hours based on time range
         const hoursMap: Record<TimeRange, number> = {
           '1h': 1,
@@ -87,14 +127,30 @@ export default function WarehouseEnvironment() {
               timestamp: reading.timestamp,
             }));
           
-          setDhtData(formattedData);
+          const cutoff = Date.now() - hours * 60 * 60 * 1000;
+          setDhtData((currentData) => {
+            const readingsByTimestamp = new Map<string, ChartReading>();
+            formattedData.forEach((reading: ChartReading) => {
+              readingsByTimestamp.set(reading.timestamp, reading);
+            });
+            currentData.forEach((reading) => {
+              const timestamp = new Date(reading.timestamp).getTime();
+              if (timestamp >= cutoff) {
+                readingsByTimestamp.set(reading.timestamp, reading);
+              }
+            });
+            return Array.from(readingsByTimestamp.values())
+              .sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp))
+              .slice(-1000);
+          });
         } else {
-          // No data available - keep empty array
-          setDhtData([]);
+          const cutoff = Date.now() - hours * 60 * 60 * 1000;
+          setDhtData((currentData) => currentData.filter(
+            (reading) => new Date(reading.timestamp).getTime() >= cutoff
+          ));
         }
       } catch (err) {
         console.error('Failed to fetch DHT history:', err);
-        setDhtData([]);
       } finally {
         setLoading(false);
       }
@@ -131,7 +187,7 @@ export default function WarehouseEnvironment() {
         </div>
 
         {/* Full Width DHT Sensor Widget */}
-        <DHTSensorWidget />
+        <DHTSensorWidget onReading={handleLiveReading} />
 
         {/* Temperature Chart */}
         <DashboardCard 

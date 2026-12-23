@@ -69,6 +69,22 @@ export const apiService = {
    */
   getGateway: (gatewayId: string) => apiCall<GatewayData>(`/rssi/gateways/${gatewayId}`),
 
+  getGatewayCalibration: (gatewayId: string) =>
+    apiCall<{ gateway_id: string; calibration: GatewayCalibration | null }>(
+      `/rssi/gateways/${encodeURIComponent(gatewayId)}/calibration`
+    ),
+
+  saveGatewayCalibration: (
+    gatewayId: string,
+    samples: Array<{ distance_m: number; rssi_dbm: number }>
+  ) => apiCall<{ status: string; calibration: GatewayCalibration }>(
+    `/rssi/gateways/${encodeURIComponent(gatewayId)}/calibration`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ samples }),
+    }
+  ),
+
   /**
    * Update gateway position (for dragging/repositioning on frontend)
    */
@@ -160,6 +176,19 @@ export const apiService = {
     position?: PositionData & { accuracy: number };
   }>('/rssi/position/latest'),
 
+  activatePositioning: (clientId: string) =>
+    apiCall<{ status: string; active_clients: number }>('/rssi/positioning/session', {
+      method: 'POST',
+      body: JSON.stringify({ client_id: clientId }),
+    }),
+
+  deactivatePositioning: (clientId: string) =>
+    apiCall<{ status: string; active_clients: number }>('/rssi/positioning/session', {
+      method: 'DELETE',
+      body: JSON.stringify({ client_id: clientId }),
+      keepalive: true,
+    }),
+
   // ===== FORKLIFTS =====
   
   /**
@@ -217,6 +246,15 @@ export interface RSSIReading {
   forklift_id: string;
   rssi: number;
   timestamp: string;
+}
+
+export interface GatewayCalibration {
+  gateway_id: string;
+  tx_power: number;
+  path_loss_n: number;
+  rmse: number;
+  sample_count: number;
+  updated_at: string;
 }
 
 export interface PositionData {
